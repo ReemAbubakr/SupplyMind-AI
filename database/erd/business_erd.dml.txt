@@ -1,0 +1,120 @@
+Table production.Product {
+  ProductID int [pk]
+  Name varchar
+  ProductNumber varchar
+  Color varchar
+  StandardCost decimal
+  ListPrice decimal
+  SafetyStockLevel smallint
+  ReorderPoint smallint
+  Size varchar
+  Weight decimal
+  DaysToManufacture int
+
+  ProductSubcategoryID int
+  ProductModelID int
+}
+
+Table production.ProductCategory {
+  ProductCategoryID int [pk]
+  Name varchar
+}
+Table production.ProductSubcategory {
+  ProductSubcategoryID int [pk]
+  ProductCategoryID int
+  Name varchar
+}
+
+Table production.ProductInventory {
+  ProductID int
+  LocationID int
+  Shelf varchar
+  Bin int
+  Quantity int
+}
+
+Table production.Location {
+  LocationID int [pk]
+  Name varchar
+  CostRate decimal
+  Availability decimal
+}
+
+Table sales.Customer {
+  CustomerID int [pk]
+  PersonID int
+  StoreID int
+  TerritoryID int
+}
+
+Table sales.SalesOrderHeader {
+  SalesOrderID int [pk]
+
+  CustomerID int
+  SalesPersonID int
+  TerritoryID int
+
+  OrderDate datetime
+  DueDate datetime
+  ShipDate datetime
+
+  Status int
+  OnlineOrderFlag boolean
+
+  SubTotal decimal
+  TaxAmt decimal
+  Freight decimal
+  TotalDue decimal
+}
+
+Table sales.SalesOrderDetail {
+  SalesOrderDetailID int [pk]
+
+  SalesOrderID int
+  ProductID int
+  SpecialOfferID int
+
+  OrderQty int
+  UnitPrice decimal
+  UnitPriceDiscount decimal
+}
+Table person.Person {
+  BusinessEntityID int [pk]
+
+  PersonType char
+  Title varchar
+  FirstName varchar
+  MiddleName varchar
+  LastName varchar
+  Suffix varchar
+}
+Table sales.SalesTerritory {
+  TerritoryID int [pk]
+
+  Name varchar
+  CountryRegionCode varchar
+  Group varchar
+
+  SalesYTD decimal
+  SalesLastYear decimal
+
+  CostYTD decimal
+  CostLastYear decimal
+}
+Table sales.Store {
+  BusinessEntityID int [pk]
+  Name varchar
+  SalesPersonID int
+}
+Ref: sales.Customer.StoreID > sales.Store.BusinessEntityID
+Ref: sales.Customer.TerritoryID > sales.SalesTerritory.TerritoryID
+
+Ref: sales.SalesOrderHeader.TerritoryID > sales.SalesTerritory.TerritoryID
+Ref: sales.Customer.PersonID > person.Person.BusinessEntityID
+Ref: production.Product.ProductSubcategoryID > production.ProductSubcategory.ProductSubcategoryID
+Ref: sales.SalesOrderDetail.SalesOrderID > sales.SalesOrderHeader.SalesOrderID
+Ref: sales.SalesOrderDetail.ProductID > production.Product.ProductID
+Ref: production.ProductSubcategory.ProductCategoryID > production.ProductCategory.ProductCategoryID
+Ref: production.ProductInventory.ProductID > production.Product.ProductID
+Ref: production.ProductInventory.LocationID > production.Location.LocationID
+Ref: sales.SalesOrderHeader.CustomerID > sales.Customer.CustomerID
