@@ -60,6 +60,10 @@ INCOMPLETE_MONTH_THRESHOLD = 0.6
 FORECAST_TRAIN_FRACTION = 0.70        # chronological split by month
 FORECAST_VALIDATION_FRACTION = 0.15   # remaining 15% is the test set
 FORECAST_INTERVAL = (0.10, 0.90)      # quantiles for lower/upper bounds
+# Training rows are weighted 0.5 ** (age in months / half-life) so the model
+# adapts faster when demand shifts. 12 improved every model on both the dev
+# and validation windows; None = unweighted.
+FORECAST_RECENCY_HALF_LIFE = 12
 RANDOM_STATE = 42
 
 # ==========================================================
@@ -80,6 +84,7 @@ DEMAND_HISTORY_MONTHS = 12            # months used for demand mean/std
 SEGMENT_K_RANGE = range(3, 9)         # candidate cluster counts (scored by silhouette)
 SEGMENT_K = 5                         # fixed k for interpretability; None = best silhouette
 SILHOUETTE_SAMPLE = 5000
+CHURN_HORIZON_DAYS = 180              # churn = no order within this many days
 
 # ==========================================================
 # Product recommendation
@@ -87,3 +92,5 @@ SILHOUETTE_SAMPLE = 5000
 
 MIN_PAIR_ORDERS = 10                  # min orders containing a product pair
 TOP_N_RECOMMENDATIONS = 5
+POPULARITY_HALF_LIFE_DAYS = 30        # Hybrid popularity counts recent orders more; None = all-time
+REBUY_FOR_STORES = True               # resellers re-order: put their past products first ("Buy again")

@@ -6,13 +6,21 @@ SupplyMind-AI — run the whole pipeline end to end.
     python run_pipeline.py --skip-db-load      # don't write results to the ai schema
     python run_pipeline.py --from forecasting  # resume from a stage
     python run_pipeline.py --list              # show stages
+    python run_pipeline.py --watch 15          # keep results up to date: check the database
+                                               # every 15 minutes, rerun when the data changed
 
 Then open the dashboard:  streamlit run dashboard/app.py
+(an open dashboard reloads by itself when a run finishes)
 """
 
 import argparse
+import hashlib
+import json
 import sys
 import time
+from datetime import datetime
+
+from config.config import OUTPUT_DIR, RAW_DIR
 
 STAGES = [
     ("etl", "Extract AdventureWorks tables to CSV", "scripts.run_etl"),
@@ -31,6 +39,9 @@ STAGES = [
 
 DB_STAGES = {"etl", "load_db"}
 
+# Written after every successful run; the dashboard watches it to reload.
+STATE_FILE = OUTPUT_DIR / "pipeline_state.json"
+
 
 def run_stage(module_name: str) -> None:
     module = __import__(module_name, fromlist=["main"])
@@ -42,18 +53,84 @@ def run_stage(module_name: str) -> None:
         raise SystemExit("Data validation failed — see reports/data_validation.md")
 
 
+def data_fingerprint() -> str:
+    """SHA-256 of the raw extracts: changes whenever any extracted value changes."""
+    digest = hashlib.sha256()
+    for path in sorted(RAW_DIR.glob("*.csv")):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def read_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def write_state() -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps({
+        "finished_at": datetime.now().isoformat(timespec="seconds"),
+        "data_fingerprint": data_fingerprint(),
+    }, indent=2))
+
+
+def run_stages(stages) -> None:
+    total = time.time()
+    for i, (name, description, module_name) in enumerate(stages, start=1):
+        print(f"\n{'#' * 70}\n# [{i}/{len(stages)}] {description} ({name})\n{'#' * 70}")
+        started = time.time()
+        try:
+            run_stage(module_name)
+        except Exception as exc:
+            if name in DB_STAGES and "connect" in str(exc).lower():
+                raise SystemExit(f"\nCould not connect to PostgreSQL: {exc}\n"
+                                 "Check .env, or rerun with --skip-etl / --skip-db-load.") from exc
+            raise
+        print(f"-> {name} done in {time.time() - started:.1f}s")
+
+    write_state()
+    print(f"\nPipeline finished in {time.time() - total:.0f}s. Reports in reports/, outputs in database/data/outputs/.")
+    print("Dashboard: streamlit run dashboard/app.py")
+
+
+def watch(stages, minutes: float) -> None:
+    """Re-extract every `minutes`; rerun the other stages only when the data changed."""
+    rest = [s for s in stages if s[0] != "etl"]
+    print(f"Watching the database every {minutes:g} min. Press Ctrl+C to stop.")
+    while True:
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        try:
+            run_stage("scripts.run_etl")
+            if data_fingerprint() == read_state().get("data_fingerprint"):
+                print(f"[{stamp}] No data changes since the last run.")
+            else:
+                print(f"[{stamp}] Data changed: refreshing results...")
+                run_stages(rest)
+        except (Exception, SystemExit) as exc:   # SystemExit: validation failed / no connection
+            print(f"[{stamp}] Refresh failed: {exc}\n"
+                  f"The previous results stay in place. Retrying in {minutes:g} min.")
+        time.sleep(minutes * 60)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skip-etl", action="store_true", help="use existing database/data/raw/*.csv")
     parser.add_argument("--skip-db-load", action="store_true", help="do not write to the ai schema")
     parser.add_argument("--from", dest="start", choices=[s[0] for s in STAGES], help="first stage to run")
     parser.add_argument("--list", action="store_true", help="list stages and exit")
+    parser.add_argument("--watch", type=float, metavar="MINUTES",
+                        help="keep running: check the database every MINUTES and rerun when data changed")
     args = parser.parse_args()
 
     if args.list:
         for name, description, _ in STAGES:
             print(f"{name:18s} {description}")
         return
+    if args.watch is not None and (args.skip_etl or args.watch <= 0):
+        parser.error("--watch needs a positive number of minutes and cannot be combined with --skip-etl")
 
     stages = STAGES
     if args.start:
@@ -64,22 +141,13 @@ def main():
     if args.skip_db_load:
         stages = [s for s in stages if s[0] != "load_db"]
 
-    total = time.time()
-    for i, (name, description, module_name) in enumerate(stages, start=1):
-        print(f"\n{'#' * 70}\n# [{i}/{len(stages)}] {description} ({name})\n{'#' * 70}")
-        started = time.time()
-        try:
-            run_stage(module_name)
-        except Exception as exc:
-            if name in DB_STAGES and "connect" in str(exc).lower():
-                print(f"\nCould not connect to PostgreSQL: {exc}\n"
-                      "Check .env, or rerun with --skip-etl / --skip-db-load.")
-                sys.exit(1)
-            raise
-        print(f"-> {name} done in {time.time() - started:.1f}s")
-
-    print(f"\nPipeline finished in {time.time() - total:.0f}s. Reports in reports/, outputs in database/data/outputs/.")
-    print("Dashboard: streamlit run dashboard/app.py")
+    try:
+        if args.watch is not None:
+            watch(stages, args.watch)
+        else:
+            run_stages(stages)
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")
 
 
 if __name__ == "__main__":

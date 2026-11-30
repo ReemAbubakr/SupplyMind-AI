@@ -37,6 +37,26 @@ def test_complete_month_range_trims_partial_first_and_incomplete_last_months():
     assert last == months[9]
 
 
+def test_month_still_in_progress_is_excluded_on_live_data():
+    months = pd.date_range("2023-01-01", periods=12, freq="MS")
+    qty = pd.Series([100] * 12, index=months)          # last month already looks "full"
+    _, last = complete_month_range(qty, last_order_date=pd.Timestamp("2023-12-27"))
+    assert last == months[10]                          # December is still in progress
+    _, last = complete_month_range(qty, last_order_date=pd.Timestamp("2023-12-31"))
+    assert last == months[11]                          # data reaches month end: complete
+
+
+def test_pipeline_detects_data_changes(tmp_path, monkeypatch):
+    import run_pipeline
+    monkeypatch.setattr(run_pipeline, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(run_pipeline, "STATE_FILE", tmp_path / "state" / "pipeline_state.json")
+    (tmp_path / "sales.csv").write_text("orderqty\n1\n")
+    run_pipeline.write_state()
+    assert run_pipeline.read_state()["data_fingerprint"] == run_pipeline.data_fingerprint()
+    (tmp_path / "sales.csv").write_text("orderqty\n2\n")             # a value changed in the database
+    assert run_pipeline.read_state()["data_fingerprint"] != run_pipeline.data_fingerprint()
+
+
 def test_validate_columns_raises():
     with pytest.raises(ValueError):
         validate_columns(pd.DataFrame({"a": [1]}), ["a", "b"])

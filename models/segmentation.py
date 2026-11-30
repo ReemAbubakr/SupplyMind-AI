@@ -21,9 +21,19 @@ they stay meaningful when the data or k changes:
     New Low-Value           below-median spend, ordered recently
     Occasional Low-Value    below-median spend, not recent
 
-Churn risk (0-1, heuristic): days since last order relative to twice the
-customer's usual gap between orders (repeat customers) or the typical
-gap of repeat customers of the same type (one-time customers).
+Churn risk (0-1): probability that the customer places NO order in the
+next CHURN_HORIZON_DAYS (default 180). One logistic regression per
+customer type (Store / Individual) on log RFM-style features, trained on
+what actually happened in the most recent completed window.
+
+    Evaluated out of time: trained at (end - 2 x horizon), scored at
+    (end - horizon), compared with who really ordered afterwards (AUC).
+    On AdventureWorks this replaced a recency rule (days since last order
+    vs. the usual gap) that scored AUC 0.29 for individual customers,
+    i.e. worse than random: many 2022-23 bike buyers came back for
+    accessories, while recent one-time buyers did not.
+    The rule (`churn_risk`) is kept as a fallback when a customer type has
+    too little history to learn from, and is reported for comparison.
 
 Outputs
     outputs/segmentation/customer_segments.csv
@@ -39,16 +49,30 @@ Outputs
 import numpy as np
 import pandas as pd
 from sklearn.cluster import AgglomerativeClustering, KMeans
-from sklearn.metrics import adjusted_rand_score, silhouette_score
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import adjusted_rand_score, roc_auc_score, silhouette_score
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
-from config.config import FEATURE_DIR, RANDOM_STATE, SEGMENT_K, SEGMENT_K_RANGE, SILHOUETTE_SAMPLE
+from config.config import (
+    CHURN_HORIZON_DAYS,
+    FEATURE_DIR,
+    RANDOM_STATE,
+    SEGMENT_K,
+    SEGMENT_K_RANGE,
+    SILHOUETTE_SAMPLE,
+)
 from models.utils import df_to_markdown, save_metrics, save_model, save_output, write_report
 from scripts.feature_engineering.build_segmentation_dataset import SEGMENTATION_FEATURES
 
 SEGMENTATION_PATH = FEATURE_DIR / "customers" / "segmentation_dataset.csv"
 CUSTOMER_PATH = FEATURE_DIR / "customers" / "customer_features.csv"
+SALES_PATH = FEATURE_DIR / "shared" / "sales_features.csv"
+
+CHURN_FEATURES = [
+    "recency_days", "tenure_days", "frequency", "monetary", "avg_order_value",
+    "online_ratio", "distinct_products", "categories", "is_store",
+]
 
 
 def make_model(k: int):
@@ -143,11 +167,83 @@ ACTIONS = {
 
 
 def churn_risk(customers: pd.DataFrame) -> pd.Series:
+    """Recency rule: days since last order vs. twice the usual gap (fallback / comparison)."""
     repeat = customers[customers["frequency"] > 1]
     typical_gap = repeat.groupby("customer_type")["avg_days_between_orders"].median()
     expected_gap = customers["avg_days_between_orders"].fillna(customers["customer_type"].map(typical_gap))
     expected_gap = expected_gap.fillna(repeat["avg_days_between_orders"].median()).clip(lower=30)
     return (customers["recency_days"] / (2 * expected_gap)).clip(0, 1).round(3)
+
+
+def churn_snapshot(sales: pd.DataFrame, cutoff: pd.Timestamp, horizon: int | None = None) -> pd.DataFrame:
+    """
+    One row per customer (index = customerid) with features from orders up to
+    `cutoff`. With `horizon`, adds `churned` = 1 if no order in the next `horizon` days.
+    """
+    past = sales[sales["orderdate"] <= cutoff]
+    reference = cutoff + pd.Timedelta(days=1)
+    orders = past.groupby(["customerid", "salesorderid"]).agg(
+        date=("orderdate", "first"), value=("revenue", "sum"), online=("onlineorderflag", "max"),
+    ).reset_index()
+    snap = orders.groupby("customerid").agg(
+        first=("date", "min"), last=("date", "max"), frequency=("salesorderid", "nunique"),
+        monetary=("value", "sum"), online_ratio=("online", "mean"),
+    ).join(past.groupby("customerid").agg(
+        distinct_products=("productid", "nunique"), categories=("category", "nunique"),
+        customer_type=("customer_type", "first"),
+    ))
+    snap["recency_days"] = (reference - snap["last"]).dt.days
+    snap["tenure_days"] = (reference - snap["first"]).dt.days
+    snap["avg_days_between_orders"] = np.where(
+        snap["frequency"] > 1, (snap["last"] - snap["first"]).dt.days / (snap["frequency"] - 1), np.nan)
+    snap["avg_order_value"] = snap["monetary"] / snap["frequency"]
+    snap["is_store"] = (snap["customer_type"] == "Store").astype(int)
+    if horizon:
+        later = sales[(sales["orderdate"] > cutoff) & (sales["orderdate"] <= cutoff + pd.Timedelta(days=horizon))]
+        snap["churned"] = (~snap.index.isin(later["customerid"])).astype(int)
+    return snap
+
+
+class ChurnModel:
+    """One logistic regression per customer type; the recency rule where a type cannot be learned."""
+
+    MIN_CUSTOMERS = 50
+
+    def fit(self, snap: pd.DataFrame):
+        self.models_ = {}
+        for ctype, group in snap.groupby("customer_type"):
+            if len(group) >= self.MIN_CUSTOMERS and group["churned"].nunique() == 2:
+                self.models_[ctype] = make_pipeline(
+                    FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression(max_iter=1000),
+                ).fit(group[CHURN_FEATURES], group["churned"])
+        return self
+
+    def predict(self, snap: pd.DataFrame) -> pd.Series:
+        risk = churn_risk(snap).astype(float)
+        for ctype, model in self.models_.items():
+            rows = snap["customer_type"] == ctype
+            if rows.any():
+                risk[rows] = model.predict_proba(snap.loc[rows, CHURN_FEATURES])[:, 1]
+        return risk.round(3)
+
+
+def evaluate_churn(sales: pd.DataFrame, horizon: int = CHURN_HORIZON_DAYS) -> dict:
+    """Out-of-time AUC: fit at end - 2*horizon, score at end - horizon, compare with what happened."""
+    end = sales["orderdate"].max()
+    train = churn_snapshot(sales, end - pd.Timedelta(days=2 * horizon), horizon)
+    test = churn_snapshot(sales, end - pd.Timedelta(days=horizon), horizon)
+    result = {"horizon_days": horizon, "test_customers": int(len(test))}
+    if train.empty or test.empty:
+        return result
+    scores = {"model": ChurnModel().fit(train).predict(test), "rule": churn_risk(test)}
+    result["test_churn_rate"] = float(test["churned"].mean())
+    groups = {"all": test.index == test.index, **{t.lower(): (test["customer_type"] == t).to_numpy()
+                                                  for t in test["customer_type"].unique()}}
+    for group, rows in groups.items():
+        if test.loc[rows, "churned"].nunique() == 2:
+            for name, score in scores.items():
+                result[f"auc_{name}_{group}"] = float(roc_auc_score(test.loc[rows, "churned"], score[rows]))
+    return result
 
 
 def main():
@@ -168,7 +264,17 @@ def main():
 
     model = make_model(k).fit(X)
     customers["cluster"] = model[-1].labels_
-    customers["churn_risk"] = churn_risk(customers)
+
+    print("Churn risk...")
+    sales = pd.read_csv(SALES_PATH, parse_dates=["orderdate"])
+    churn_eval = evaluate_churn(sales)
+    end = sales["orderdate"].max()
+    churn_model = ChurnModel().fit(churn_snapshot(sales, end - pd.Timedelta(days=CHURN_HORIZON_DAYS),
+                                                  CHURN_HORIZON_DAYS))
+    learned = churn_model.predict(churn_snapshot(sales, end))
+    customers["churn_risk"] = customers["customerid"].map(learned).fillna(churn_risk(customers))
+    print(f"  out-of-time AUC: model {churn_eval.get('auc_model_all', float('nan')):.3f} "
+          f"vs recency rule {churn_eval.get('auc_rule_all', float('nan')):.3f}")
 
     profiles = profile_segments(customers)
     names = name_segments(profiles, customers)
@@ -197,6 +303,7 @@ def main():
         "hierarchical_comparison": comparison,
         "segments": {names[c]: int(n) for c, n in customers["cluster"].value_counts().items()},
         "customers": int(len(customers)),
+        "churn": churn_eval,
     }
     save_metrics("segmentation", metrics)
 
@@ -224,8 +331,26 @@ def main():
         "## Choosing k",
         "",
         k_scores.assign(k=k_scores["k"].astype(int).astype(str)).to_markdown(index=False, floatfmt=(".3f", ".3f", ",.0f")),
+        "",
+        "## Churn risk",
+        "",
+        f"Probability of no order in the next {CHURN_HORIZON_DAYS} days (logistic regression per customer type). "
+        f"Out-of-time check: trained {2 * CHURN_HORIZON_DAYS} days before the last order, scored "
+        f"{CHURN_HORIZON_DAYS} days before it, compared with who really ordered afterwards "
+        f"({churn_eval['test_customers']:,} customers). AUC: 0.5 = random, 1.0 = perfect ranking.",
+        "",
+        churn_table(churn_eval),
     ])
     return metrics
+
+
+def churn_table(result: dict) -> str:
+    rows = []
+    for group in ["all", "individual", "store"]:
+        if f"auc_model_{group}" in result:
+            rows.append({"customers": group, "AUC model": result[f"auc_model_{group}"],
+                         "AUC recency rule": result.get(f"auc_rule_{group}")})
+    return pd.DataFrame(rows).to_markdown(index=False, floatfmt=".3f") if rows else "Not enough history to evaluate."
 
 
 if __name__ == "__main__":

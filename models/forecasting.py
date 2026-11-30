@@ -9,6 +9,10 @@ Evaluation protocol: walk-forward (expanding window)
     rows of month m. This mirrors production use (retrain monthly) and
     lets the model adapt to the mid-2024 regime change in AdventureWorks.
 
+Recency weighting: training rows are weighted 0.5 ** (age / half-life),
+age in months (FORECAST_RECENCY_HALF_LIFE, default 12), so recent months
+count more and the model catches up faster after a demand shift.
+
 Candidates:
     HGB-Poisson         gradient boosting with Poisson loss on demand
     HGB-Poisson-Scaled  same, but predicts demand / recent level
@@ -42,8 +46,9 @@ import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.inspection import permutation_importance
+from threadpoolctl import threadpool_limits
 
-from config.config import FEATURE_DIR, FORECAST_INTERVAL, RANDOM_STATE
+from config.config import FEATURE_DIR, FORECAST_INTERVAL, FORECAST_RECENCY_HALF_LIFE, RANDOM_STATE
 from models.utils import (
     df_to_markdown,
     regression_metrics,
@@ -106,9 +111,9 @@ class ScaledTargetRegressor(BaseEstimator, RegressorMixin):
         self.estimator = estimator
         self.level_column = level_column
 
-    def fit(self, X, y):
+    def fit(self, X, y, sample_weight=None):
         level = X[self.level_column].to_numpy() + 1
-        self.estimator_ = clone(self.estimator).fit(X, np.asarray(y) / level)
+        self.estimator_ = clone(self.estimator).fit(X, np.asarray(y) / level, sample_weight=sample_weight)
         return self
 
     def predict(self, X):
@@ -121,8 +126,8 @@ class AverageEnsemble(BaseEstimator, RegressorMixin):
     def __init__(self, estimators):
         self.estimators = estimators
 
-    def fit(self, X, y):
-        self.estimators_ = [clone(e).fit(X, y) for e in self.estimators]
+    def fit(self, X, y, sample_weight=None):
+        self.estimators_ = [clone(e).fit(X, y, sample_weight=sample_weight) for e in self.estimators]
         return self
 
     def predict(self, X):
@@ -144,6 +149,25 @@ def candidate_models() -> dict:
 # Walk-forward evaluation
 # ============================================================
 
+def recency_weights(months: pd.Series, half_life=FORECAST_RECENCY_HALF_LIFE):
+    """0.5 ** (months before the newest training month / half_life); None if disabled."""
+    if not half_life:
+        return None
+    months = pd.to_datetime(months)
+    newest = months.max()
+    age = (newest.year - months.dt.year) * 12 + (newest.month - months.dt.month)
+    return (0.5 ** (age / half_life)).to_numpy()
+
+
+def fit_model(model, rows: pd.DataFrame):
+    """Fit a fresh copy of `model` on `rows`, recency-weighted."""
+    # The training sets are small (a few thousand rows): OpenMP threads cost
+    # more than they save for weighted gradient boosting (measured 3x slower
+    # with 4 threads than with 1), so fit single-threaded.
+    with threadpool_limits(limits=1, user_api="openmp"):
+        return clone(model).fit(rows[FEATURES], rows[TARGET], sample_weight=recency_weights(rows["month"]))
+
+
 def walk_forward(model, df: pd.DataFrame, split: str) -> pd.Series:
     """Predict every row of `split`, retraining before each month."""
     evaluation = df[df["split"] == split]
@@ -153,7 +177,7 @@ def walk_forward(model, df: pd.DataFrame, split: str) -> pd.Series:
         # Rows with month < m have targets <= m, i.e. known at month m.
         train = df[df["month"] < month]
         current = evaluation[evaluation["month"] == month]
-        fitted = clone(model).fit(train[FEATURES], train[TARGET])
+        fitted = fit_model(model, train)
         predictions[current.index] = fitted.predict(current[FEATURES])
 
     return predictions.clip(lower=0)
@@ -257,7 +281,7 @@ def main():
 
     # --- feature importance (last walk-forward fold of the level model) -----
     last_month = test["month"].max()
-    fold_model = hgb().fit(df.loc[df["month"] < last_month, FEATURES], df.loc[df["month"] < last_month, TARGET])
+    fold_model = fit_model(hgb(), df[df["month"] < last_month])
     fold_rows = test[test["month"] == last_month]
     importance = permutation_importance(
         fold_model, fold_rows[FEATURES], fold_rows[TARGET],
@@ -270,9 +294,10 @@ def main():
     save_output(importance_df, "forecasting", "feature_importance.csv")
 
     # --- final model on all labelled data -> real next-month forecast -------
-    final_model = candidate_models()[best_name].fit(df[FEATURES], df[TARGET])
+    final_model = fit_model(candidate_models()[best_name], df)
     save_model(final_model, "demand_forecaster",
-               {"model": best_name, "features": FEATURES, "test_wape": best_wape, "interval_factors": factors})
+               {"model": best_name, "features": FEATURES, "test_wape": best_wape, "interval_factors": factors,
+                "recency_half_life_months": FORECAST_RECENCY_HALF_LIFE})
 
     inference = add_ratio_features(pd.read_csv(INFERENCE_PATH, parse_dates=["month"]))
     forecast = inference[["productid", "month", "quantity_sold"]].rename(
@@ -288,6 +313,7 @@ def main():
     metrics = {
         "selected_model": best_name,
         "selection": "lowest validation WAPE (walk-forward)",
+        "recency_half_life_months": FORECAST_RECENCY_HALF_LIFE,
         "test": test_scores.loc[best_name, ["MAE", "RMSE", "R2", "WAPE"]].to_dict(),
         "naive_test": test_scores.loc["Naive", ["MAE", "RMSE", "R2", "WAPE"]].to_dict(),
         "wape_improvement_vs_naive": improvement,
@@ -307,7 +333,9 @@ def main():
     write_report("forecasting_results.md", [
         "# Demand Forecasting Results",
         "",
-        "Target: next-month units per product. Protocol: walk-forward (retrain every month).",
+        "Target: next-month units per product. Protocol: walk-forward (retrain every month), "
+        + (f"training rows recency-weighted (half-life {FORECAST_RECENCY_HALF_LIFE} months)."
+           if FORECAST_RECENCY_HALF_LIFE else "unweighted training."),
         f"Test months (feature month t): {metrics['test_period'][0]} → {metrics['test_period'][1]}, "
         f"{len(test):,} product-months.",
         "",

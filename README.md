@@ -14,10 +14,10 @@ product recommendations — end to end, from PostgreSQL to an interactive dashbo
 
 | Module | Approach | Result (held-out data) |
 |---|---|---|
-| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), walk-forward retraining, conformal 80% intervals | WAPE **17.7%** vs 20.6% naive → **13.9% lower error**; interval coverage 84% |
-| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | 50 stock-out risks flagged, **$11.9M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
-| **Customer Segmentation** | K-Means on log-RFM features, checked against hierarchical clustering | 5 named, actionable segments; ARI **0.85** vs Ward clustering |
-| **Product Recommendation** | Item-item collaborative filtering blended with popularity, weights tuned on a validation window | "Also bought" hit@5 **42.1%** vs 25.8% popularity (+63%) |
+| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), recency-weighted walk-forward retraining, conformal 80% intervals | WAPE **17.1%** vs 20.6% naive → **16.7% lower error**; interval coverage 86% |
+| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | 52 stock-out risks flagged, **$12.0M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
+| **Customer Segmentation** | K-Means on log-RFM features, checked against hierarchical clustering; learned churn model | 5 named, actionable segments; ARI **0.85** vs Ward clustering; churn AUC **0.79** (old recency rule: 0.29) |
+| **Product Recommendation** | Item-item collaborative filtering blended with recent, customer-type popularity; "buy again" for resellers | "Also bought" hit@5 **42.8%** vs 25.8% popularity; next purchase hit@5 **55.2%** vs 51.6% |
 
 Every model is compared with a simple baseline on a time-based holdout it never saw during model
 selection. Full details: [`docs/AI_Modules.md`](docs/AI_Modules.md) and [`reports/`](reports/).
@@ -65,9 +65,19 @@ python run_pipeline.py --skip-etl       # reuse existing raw CSVs (no database n
 python run_pipeline.py --skip-db-load   # don't write results back to PostgreSQL
 python run_pipeline.py --from forecasting
 python run_pipeline.py --list
+python run_pipeline.py --watch 15       # keep results current: check the database every 15 min,
+                                        # retrain only when the data changed
 ```
 
-About 45 seconds end to end.
+About a minute end to end.
+
+**When the database changes** (new orders, price or stock updates, new products or customers),
+every model is retrained from scratch on the next run, so new IDs and categories need no code
+change. With `--watch`, a run starts by itself when the extracted data changes; if it fails
+(database down, validation errors) the previous results stay in place and it retries. An open
+dashboard reloads within 30 seconds of a finished run. A month that is still in progress is
+never treated as complete. Renamed or removed columns make the extract fail loudly instead of
+producing wrong numbers; adjust the matching `database/sql/extract_*.sql`.
 
 ### 4. Open the dashboard
 
@@ -92,11 +102,12 @@ pytest
 - Automatic detection of incomplete months (partial first month / truncated last months)
 - Demand forecasting with leakage-safe, walk-forward evaluation and prediction intervals
 - Inventory optimization (safety stock, reorder point, EOQ, alerts)
-- Customer segmentation with churn risk
-- Product recommendation ("customers also bought" and per-customer)
+- Customer segmentation with a learned, out-of-time-validated churn model
+- Product recommendation ("customers also bought", per-customer and "buy again")
 - Results written back to PostgreSQL in an `ai` schema (see the AI ERD)
-- Streamlit dashboard
-- 21 unit tests + GitHub Actions CI
+- Streamlit dashboard that refreshes itself after each run
+- `--watch` mode: results stay current as the database changes
+- 28 unit tests + GitHub Actions CI
 
 ---
 

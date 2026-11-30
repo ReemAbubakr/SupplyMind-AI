@@ -30,14 +30,43 @@ st.set_page_config(page_title="SupplyMind-AI", page_icon="📦", layout="wide")
 # Data loading
 # ============================================================
 
-@st.cache_data
-def csv(path: Path, dates: tuple = ()) -> pd.DataFrame:
+# Files are cached by (path, modification time): a pipeline run that rewrites
+# a file is picked up on the next rerun, without restarting the dashboard.
+
+@st.cache_data(max_entries=64)
+def _read_csv(path: Path, dates: tuple, modified: float) -> pd.DataFrame:
     return pd.read_csv(path, parse_dates=list(dates))
 
 
-@st.cache_data
+@st.cache_data(max_entries=16)
+def _read_json(path: Path, modified: float) -> dict:
+    return json.loads(path.read_text())
+
+
+def csv(path: Path, dates: tuple = ()) -> pd.DataFrame:
+    return _read_csv(path, dates, path.stat().st_mtime)
+
+
 def metrics(module: str) -> dict:
-    return json.loads((OUTPUT_DIR / module / "metrics.json").read_text())
+    path = OUTPUT_DIR / module / "metrics.json"
+    return _read_json(path, path.stat().st_mtime)
+
+
+STATE_FILE = OUTPUT_DIR / "pipeline_state.json"   # written by run_pipeline.py after each run
+
+
+@st.fragment(run_every="30s")
+def reload_when_results_change():
+    """Check every 30 s; when a pipeline run has finished since this page loaded, reload it."""
+    version = STATE_FILE.stat().st_mtime if STATE_FILE.exists() else None
+    if "results_version" not in st.session_state:
+        st.session_state.results_version = version
+    elif version != st.session_state.results_version:
+        st.session_state.results_version = version
+        st.rerun()
+    if version:
+        finished = json.loads(STATE_FILE.read_text()).get("finished_at", "").replace("T", " ")
+        st.caption(f"Results updated: {finished}")
 
 
 def require(*paths: Path) -> bool:
@@ -305,7 +334,8 @@ def page_recommendations():
         if recs.empty:
             st.info("No purchase history for this customer.")
         else:
-            st.dataframe(recs[["rank", "recommended_name"]], width="stretch", hide_index=True)
+            columns = [c for c in ["rank", "recommended_name", "reason"] if c in recs]
+            st.dataframe(recs[columns], width="stretch", hide_index=True)
 
 
 PAGES = {
@@ -319,6 +349,8 @@ PAGES = {
 with st.sidebar:
     st.header("SupplyMind-AI")
     page = st.radio("Page", list(PAGES), label_visibility="collapsed")
-    st.caption("Data: AdventureWorks · Models retrain with `python run_pipeline.py`")
+    st.caption("Data: AdventureWorks · Models retrain with `python run_pipeline.py` "
+               "(or keep them current with `--watch 15`)")
+    reload_when_results_change()
 
 PAGES[page]()

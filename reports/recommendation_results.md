@@ -2,20 +2,21 @@
 
 Trained on 26,063 orders, evaluated on the last 90 days (5,402 orders).
 
-**Method: Hybrid (item-item CF blended with popularity)**, weight tuned on the 90 days before the holdout (basket w=0.5, customer w=0.1).
+**Method: Hybrid (item-item CF blended with popularity)**, weight tuned on the 90 days before the holdout (basket w=0.5, customer w=0.3). Popularity in the blend is recency-weighted (half-life 30 days) and, for customers, by customer type; resellers get products they bought before first (on).
 
-- Product page (basket completion) hit@5: **42.1%** vs popularity 25.8%
-- Customer next purchase hit@5: **51.7%** vs popularity 51.6%
+- Product page (basket completion) hit@5: **42.8%** vs popularity 25.8%
+- Customer next purchase hit@5: **55.2%** vs popularity 51.6%
+- Customer next purchase, new products only: 50.3% vs popularity 51.1% (re-orders excluded)
 
-| method            |   basket_hit@5 |   next_purchase_hit@5 |   basket_tasks |   next_purchase_customers |
-|:------------------|---------------:|----------------------:|---------------:|--------------------------:|
-| Popularity        |          0.258 |                 0.516 |           4374 |                      2240 |
-| Association Rules |          0.378 |                 0.267 |           4374 |                      2240 |
-| Item-Item CF      |          0.387 |                 0.176 |           4374 |                      2240 |
-| Hybrid            |          0.421 |                 0.517 |           4374 |                      2240 |
+| method            |   basket_hit@5 |   next_purchase_hit@5 |   next_purchase_new_hit@5 |   basket_tasks |   next_purchase_customers |
+|:------------------|---------------:|----------------------:|--------------------------:|---------------:|--------------------------:|
+| Popularity        |          0.258 |                 0.516 |                     0.511 |           4374 |                      2240 |
+| Association Rules |          0.378 |                 0.266 |                     0.234 |           4374 |                      2240 |
+| Item-Item CF      |          0.387 |                 0.176 |                     0.148 |           4374 |                      2240 |
+| Hybrid            |          0.428 |                 0.552 |                     0.503 |           4374 |                      2240 |
 
 - 20,086 association rules (pairs bought together in ≥10 orders with lift > 1)
-- Recommendations for 171 products and 19,119 customers (only currently-selling products are suggested)
+- Recommendations for 171 products and 19,119 customers (only currently-selling products are suggested; 2,924 customer suggestions are "Buy again")
 
 ## Strongest product associations (≥50 shared orders)
 

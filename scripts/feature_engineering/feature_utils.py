@@ -113,18 +113,27 @@ def complete_month_range(
     monthly_quantity: pd.Series,
     threshold: float = INCOMPLETE_MONTH_THRESHOLD,
     window: int = 6,
+    last_order_date=None,
 ) -> tuple[pd.Timestamp, pd.Timestamp]:
     """
     Return (first_month, last_complete_month) for a series of total
     quantity indexed by month start.
 
-    Trailing months are dropped while their quantity is below
+    If `last_order_date` is given and is not the last day of its month,
+    that month is still in progress (live database) and is dropped.
+    Trailing months are then dropped while their quantity is below
     `threshold` x the median of the `window` months before them.
     The first month is dropped if it is a partial month (data starts
     mid-month), detected the same way against the following months.
     """
     s = monthly_quantity.sort_index()
     months = list(s.index)
+
+    if last_order_date is not None:
+        last_order_date = pd.Timestamp(last_order_date)
+        in_progress = last_order_date.to_period("M").to_timestamp()
+        if not last_order_date.is_month_end and len(months) > 1 and months[-1] == in_progress:
+            months.pop()
 
     while len(months) > window + 1:
         last = months[-1]

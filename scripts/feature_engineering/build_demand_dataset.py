@@ -3,8 +3,9 @@ build_demand_dataset.py
 
 Monthly demand per product — the input for scripts/forecasting/.
 
-Only *complete* months are kept: the partial first month and the
-incomplete trailing months at the end of AdventureWorks are removed
+Only *complete* months are kept: the partial first month, the
+incomplete trailing months at the end of AdventureWorks and, on a live
+database, the month still in progress are removed
 (see feature_utils.complete_month_range).
 
 Outputs:
@@ -26,14 +27,15 @@ from scripts.feature_engineering.feature_utils import (
 
 def build_demand_dataset() -> pd.DataFrame:
     log("Loading enriched sales...")
-    sales = load_feature_data(SHARED_FEATURES, "sales_features.csv", parse_dates=["order_month"])
+    sales = load_feature_data(SHARED_FEATURES, "sales_features.csv", parse_dates=["order_month", "orderdate"])
 
     totals = sales.groupby("order_month").agg(
         quantity_sold=("orderqty", "sum"),
         sales=("revenue", "sum"),
         orders=("salesorderid", "nunique"),
     )
-    first_month, last_month = complete_month_range(totals["quantity_sold"])
+    first_month, last_month = complete_month_range(totals["quantity_sold"],
+                                                   last_order_date=sales["orderdate"].max())
     log(f"Complete months: {first_month.date()} -> {last_month.date()}")
 
     excluded = [m.date().isoformat() for m in totals.index if m < first_month or m > last_month]

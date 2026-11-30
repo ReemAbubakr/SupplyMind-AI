@@ -1,0 +1,166 @@
+/* SupplyMind-AI dashboard styles — layered on top of .streamlit/config.toml.
+   Only stable data-testid / role selectors are used so Streamlit upgrades don't break them. */
+
+:root {
+    --sm-surface: #ffffff;
+    --sm-border: #e3e7ee;
+    --sm-ink: #191919;
+    --sm-ink-2: #5f6670;
+    --sm-accent: #257de0;
+    --sm-accent-soft: #e8f1fc;
+    --sm-radius: 12px;
+    --sm-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+}
+
+/* ---------- Layout ---------- */
+.block-container {
+    max-width: 1440px;
+    padding-top: 2.25rem;
+    padding-bottom: 3rem;
+}
+
+header[data-testid="stHeader"] {
+    background: transparent;
+}
+
+footer { visibility: hidden; }
+
+/* ---------- Typography ---------- */
+h1 {
+    font-weight: 700 !important;
+    letter-spacing: -0.02em;
+    padding-bottom: 0.25rem !important;
+}
+
+h2, h3 {
+    font-weight: 650 !important;
+    letter-spacing: -0.01em;
+    margin-top: 1.25rem !important;
+}
+
+[data-testid="stCaptionContainer"] {
+    color: var(--sm-ink-2);
+}
+
+/* ---------- KPI cards ---------- */
+[data-testid="stMetric"] {
+    background: var(--sm-surface);
+    border: 1px solid var(--sm-border);
+    border-radius: var(--sm-radius);
+    padding: 1rem 1.15rem;
+    box-shadow: var(--sm-shadow);
+    height: 100%;
+}
+
+[data-testid="stMetricLabel"] p {
+    font-size: 0.78rem !important;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--sm-ink-2);
+}
+
+[data-testid="stMetricValue"] {
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: var(--sm-ink);
+    font-variant-numeric: tabular-nums;
+}
+
+[data-testid="stMetricDelta"] {
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+/* Equal-height KPI rows */
+[data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) [data-testid="stColumn"] > div,
+[data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) [data-testid="stVerticalBlock"] {
+    height: 100%;
+}
+
+/* ---------- Chart cards ---------- */
+[data-testid="stPlotlyChart"] {
+    background: var(--sm-surface);
+    border: 1px solid var(--sm-border);
+    border-radius: var(--sm-radius);
+    padding: 0.75rem 0.75rem 0.25rem;
+    box-shadow: var(--sm-shadow);
+    overflow: hidden;
+}
+
+/* ---------- Tables & expanders ---------- */
+[data-testid="stDataFrame"] {
+    border-radius: var(--sm-radius);
+    overflow: hidden;
+    box-shadow: var(--sm-shadow);
+}
+
+[data-testid="stExpander"] details {
+    background: var(--sm-surface);
+    border: 1px solid var(--sm-border);
+    border-radius: var(--sm-radius);
+    box-shadow: var(--sm-shadow);
+}
+
+[data-testid="stExpander"] summary {
+    font-weight: 600;
+    color: var(--sm-ink-2);
+}
+
+[data-testid="stExpander"] summary:hover {
+    color: var(--sm-accent);
+}
+
+/* ---------- Alerts ---------- */
+[data-testid="stAlert"] {
+    border-radius: var(--sm-radius);
+}
+
+/* ---------- Sidebar navigation ---------- */
+[data-testid="stSidebar"] h2 {
+    font-size: 1.25rem;
+    font-weight: 700 !important;
+    margin-top: 0 !important;
+    color: var(--sm-accent);
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] {
+    gap: 0.2rem;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label {
+    width: 100%;
+    margin: 0;
+    padding: 0.55rem 0.8rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+/* Hide the radio dot: the row itself is the control */
+[data-testid="stSidebar"] [role="radiogroup"] label > div:first-child {
+    display: none;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label p {
+    font-weight: 500;
+    color: var(--sm-ink-2);
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:hover {
+    background: #f2f4f7;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+    background: var(--sm-accent-soft);
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {
+    color: var(--sm-accent);
+    font-weight: 650;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:focus-visible) {
+    outline: 2px solid var(--sm-accent);
+    outline-offset: 1px;
+}

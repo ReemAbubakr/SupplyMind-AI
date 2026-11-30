@@ -18,18 +18,30 @@ and read `reports/*.md` for the current values.
 | Baselines | Naive (this month), Lag-2, Moving Average 3 / 6 (`scripts/forecasting/evaluate_baselines.py`) |
 | Candidates | HGB-Poisson, HGB-Poisson on a scale-free target, Random Forest (scale-free), Ensemble |
 | Intervals | 80% split-conformal: ratio of actual/forecast on validation scales each forecast |
+| Recency weighting | training rows weighted 0.5^(age / 12 months), so the model adapts faster after a shift |
 
 **Results (test, Dec 2024 – Apr 2025 targets):**
 
 | Model | WAPE | MAE |
 |---|---|---|
-| **Ensemble (selected)** | **17.7%** | **11.8** |
+| **Ensemble (selected), recency-weighted** | **17.1%** | **11.4** |
+| Ensemble, unweighted (previous version) | 17.7% | 11.8 |
 | Naive | 20.6% | 13.7 |
 | Moving Average 3 | 22.5% | 15.0 |
 | Lag-2 (the old "naive") | 29.4% | 19.7 |
 
-The ensemble cuts the error by **13.9% vs Naive**; the 80% interval covers 84% of test actuals.
+The ensemble cuts the error by **16.7% vs Naive**; the 80% interval covers 86% of test actuals.
 WAPE = Σ|actual − forecast| / Σ actual (safe with the many zero-demand months).
+
+**How the recency weighting was chosen:** half-lives of 3, 6 and 12 months were compared on two
+windows before the test period (the last 4 training months and the validation months). 12 months
+was the only setting that improved every candidate model on both windows; the test set was then
+checked once. Extra features (product-model, subcategory, company-wide and reseller/online demand)
+were also tried and **not** adopted: they helped one window and hurt the other.
+
+**Limitation:** during an abrupt shift (June 2024, when online orders quadrupled) the simple Naive
+forecast beat every model for a few months, because models learn from history. Retraining
+monthly with recency weighting shortens that lag but cannot remove it.
 
 **Why the scale-free target:** in mid-2024 AdventureWorks launched many products and online volume
 jumped. A model trained on absolute units from the older period under-reacts; predicting demand
@@ -57,8 +69,8 @@ Statuses: **Component** (not a finished good, demand comes from the bill of mate
 **Discontinued** (never reorder, clear stock) · **Stockout Risk** · **Reorder** · **Dead Stock** ·
 **Overstock** (> 6 months of cover) · **Healthy** · **Inactive**.
 
-**Results:** 186 active finished goods evaluated; 50 high-priority stock-out risks; $0.83M of recommended
-orders; $11.9M of excess stock (mostly $8.4M in discontinued products). The order / don't-order decision
+**Results:** 186 active finished goods evaluated; 52 high-priority stock-out risks; $0.84M of recommended
+orders; $12.0M of excess stock (mostly $8.4M in discontinued products). The order / don't-order decision
 agrees with AdventureWorks' own `ReorderPoint` **92%** of the time.
 
 > AdventureWorks' `ProductInventory` is a static snapshot not driven by the sales history, so absolute
@@ -83,7 +95,23 @@ clustering on a 5,000-customer sample agrees with K-Means at **ARI 0.85**.
 | New Low-Value | 2,291 | 0.2% | onboarding, nudge to a second purchase |
 
 Segment names are derived from each cluster's profile (spend, frequency, recency, store share), so they
-stay correct if k or the data changes. **Churn risk** = recency / (2 × usual gap between orders), 0–1.
+stay correct if k or the data changes.
+
+**Churn risk** = probability of no order in the next 180 days, from one logistic regression per customer
+type (Store / Individual) on log RFM-style features. It is trained on what actually happened in the most
+recent completed 180 days, and checked out of time: trained 360 days before the last order, scored
+180 days before it, compared with who really ordered afterwards.
+
+| Customers | AUC learned model | AUC old recency rule |
+|---|---|---|
+| All | **0.789** | 0.290 |
+| Individual | **0.766** | 0.255 |
+| Store | **0.947** | 0.923 |
+
+AUC 0.5 = random. The old rule (days since last order vs. the usual gap) was **worse than random** for
+individuals: many 2022–23 bike buyers came back for accessories, while recent one-time buyers did not.
+It ranked "New Low-Value" customers safest (0.13); the learned model ranks them most at risk (0.85).
+The rule remains as a fallback when a customer type has too little history to learn from.
 
 ---
 
@@ -96,20 +124,29 @@ stay correct if k or the data changes. **Churn risk** = recency / (2 × usual ga
 | Popularity | most-ordered products (baseline) |
 | Association Rules | confidence(i → j) for pairs in ≥ 10 orders with lift > 1 |
 | Item-Item CF | cosine similarity of customer-purchase vectors |
-| **Hybrid** | w · normalised CF + (1 − w) · popularity; w tuned on a validation window |
+| **Hybrid** | w · normalised CF + (1 − w) · recent popularity; w tuned on a validation window |
+
+Hybrid refinements, each kept only because it improved the validation window and then held on the holdout:
+
+- **Recent popularity:** orders count 0.5^(age / 30 days), so the blend follows the current product range.
+- **Popularity by customer type** for customer recommendations (resellers and individuals buy very differently).
+- **Buy again for resellers:** 82% of resellers re-order products they bought before, while only 12% of
+  individuals do. Store customers get their past (still-selling) products first, labelled "Buy again".
 
 Evaluation on the last 90 days (weights tuned on the 90 days before):
 
-| Method | Product page hit@5 | Customer next purchase hit@5 |
-|---|---|---|
-| Popularity | 25.8% | 51.6% |
-| Association Rules | 37.8% | 26.7% |
-| Item-Item CF | 38.7% | 17.6% |
-| **Hybrid** | **42.1%** | **51.7%** |
+| Method | Product page hit@5 | Customer next purchase hit@5 | …new products only |
+|---|---|---|---|
+| Popularity (baseline) | 25.8% | 51.6% | 51.1% |
+| Association Rules | 37.8% | 26.7% | 23.5% |
+| Item-Item CF | 38.7% | 17.6% | 14.8% |
+| Hybrid, previous version | 42.1% | 51.7% | 51.3% |
+| **Hybrid** | **42.8%** | **55.2%** | 50.3% |
 
-For product pages ("customers also bought") the hybrid is 63% better than popularity. For a customer's
-next purchase it only **ties** popularity: repeat customers mostly come back for the same best-selling
-accessories (bottles, tubes, helmets). Only products sold in the last 90 days are recommended.
+For product pages ("customers also bought") the hybrid is 66% better than popularity. For a customer's
+next purchase the gain comes from resellers' re-orders; on **new** products only, the hybrid is about
+level with popularity (individuals mostly come back for the same best-selling accessories), which is
+why that column is reported separately. Only products sold in the last 90 days are recommended.
 
 ---
 

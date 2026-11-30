@@ -4,7 +4,9 @@ import pytest
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 
-from models.forecasting import FEATURES, TARGET, AverageEnsemble, ScaledTargetRegressor, apply_interval, fit_interval, walk_forward
+from models.forecasting import (
+    FEATURES, TARGET, AverageEnsemble, ScaledTargetRegressor, apply_interval, fit_interval, recency_weights, walk_forward,
+)
 from scripts.forecasting.build_forecasting_dataset import (
     add_forecasting_features, add_target, build_continuous_demand, create_time_split,
 )
@@ -70,6 +72,12 @@ def test_walk_forward_never_trains_on_the_month_it_predicts():
     df.loc[df["month"] == months[-1], TARGET] = 1000.0   # leakage would pull predictions up
     preds = walk_forward(DummyRegressor(strategy="mean"), df, "test")
     assert np.allclose(preds, 1.0)
+
+
+def test_recency_weights_halve_every_half_life():
+    months = pd.Series(pd.to_datetime(["2023-01-01", "2023-07-01", "2024-01-01"]))
+    assert recency_weights(months, half_life=12) == pytest.approx([0.5, 0.5 ** 0.5, 1.0])
+    assert recency_weights(months, half_life=None) is None
 
 
 def test_scaled_and_ensemble_regressors_fit_and_predict():

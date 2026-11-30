@@ -9,9 +9,21 @@ Methods (all scored from a context set of products S -> candidate j):
                         bought together in >= MIN_PAIR_ORDERS orders and lift > 1
     Item-Item CF        sum over i in S of cosine similarity between the
                         customer-purchase vectors of i and j
-    Hybrid              w * normalised CF score + (1 - w) * popularity
+    Hybrid              w * normalised CF score + (1 - w) * recent popularity
                         (pure CF over-recommends niche items; popularity alone
                         ignores the context — the blend beats both)
+
+Hybrid refinements (each kept because it improved the validation window,
+then confirmed on the holdout):
+    recent popularity   orders are weighted 0.5 ** (age / POPULARITY_HALF_LIFE_DAYS),
+                        so the blend follows the current product range
+    by customer type    customer recommendations use the popularity of
+                        their own type (Store vs Individual)
+    buy again           82% of resellers re-order products they bought
+                        before; for Store customers those come first
+                        (REBUY_FOR_STORES). Individuals rarely re-buy, so
+                        they only get products they have not bought.
+The Popularity method stays the plain all-time baseline.
 
 Evaluation (time-based)
     validation          the 90 days before the holdout -> tunes the Hybrid
@@ -23,7 +35,8 @@ Evaluation (time-based)
                         (used for "customers also bought" on product pages)
     Next purchase       for customers with earlier history: hit if any product
                         they bought later is in their top-N (used for
-                        per-customer recommendations)
+                        per-customer recommendations). Also reported for
+                        NEW products only (excluding re-orders).
 
 Only products sold in the last 90 days are recommended (no discontinued items).
 
@@ -41,7 +54,14 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
-from config.config import FEATURE_DIR, MIN_PAIR_ORDERS, RANDOM_STATE, TOP_N_RECOMMENDATIONS
+from config.config import (
+    FEATURE_DIR,
+    MIN_PAIR_ORDERS,
+    POPULARITY_HALF_LIFE_DAYS,
+    RANDOM_STATE,
+    REBUY_FOR_STORES,
+    TOP_N_RECOMMENDATIONS,
+)
 from models.utils import df_to_markdown, save_metrics, save_output, write_report
 
 BASKETS_PATH = FEATURE_DIR / "products" / "order_baskets.csv"
@@ -54,8 +74,11 @@ METHODS = ["Popularity", "Association Rules", "Item-Item CF", "Hybrid"]
 class Recommender:
     """Co-occurrence based recommender fitted on (order, customer, product) rows."""
 
-    def __init__(self, min_pair_orders: int = MIN_PAIR_ORDERS):
+    def __init__(self, min_pair_orders: int = MIN_PAIR_ORDERS,
+                 popularity_half_life=POPULARITY_HALF_LIFE_DAYS, rebuy_for_stores: bool = REBUY_FOR_STORES):
         self.min_pair_orders = min_pair_orders
+        self.popularity_half_life = popularity_half_life
+        self.rebuy_for_stores = rebuy_for_stores
 
     def fit(self, baskets: pd.DataFrame, candidate_products=None):
         self.products_ = np.sort(baskets["productid"].unique())
@@ -90,7 +113,8 @@ class Recommender:
         self.similarity_ = cu / np.maximum(np.outer(norms, norms), 1e-12)
         np.fill_diagonal(self.similarity_, 0)
 
-        self.popularity_ = item_orders / item_orders.max()
+        self.popularity_ = item_orders / item_orders.max()          # all-time baseline
+        self.recent_popularity_ = self._recent_popularity(baskets, cols)
 
         allowed = np.ones(n_products, bool)
         if candidate_products is not None:
@@ -98,10 +122,28 @@ class Recommender:
         self.allowed_ = allowed
         return self
 
-    def scores(self, context, method: str, weight: float = 0.5) -> np.ndarray:
+    def _recent_popularity(self, baskets: pd.DataFrame, cols: np.ndarray) -> dict:
+        """Recency-weighted order counts, overall (key None) and per customer type."""
+        weights = np.ones(len(baskets))
+        if self.popularity_half_life and "orderdate" in baskets:
+            dates = pd.to_datetime(baskets["orderdate"])
+            weights = 0.5 ** ((dates.max() - dates).dt.days.to_numpy() / self.popularity_half_life)
+        groups = {None: np.ones(len(baskets), bool)}
+        if "customer_type" in baskets:
+            groups.update({t: (baskets["customer_type"] == t).to_numpy() for t in baskets["customer_type"].unique()})
+        popularity = {}
+        for key, mask in groups.items():
+            counts = np.bincount(cols[mask], weights=weights[mask], minlength=len(self.products_))
+            popularity[key] = counts / counts.max() if counts.max() > 0 else counts
+        return popularity
+
+    def scores(self, context, method: str, weight: float = 0.5, customer_type=None) -> np.ndarray:
         idx = [self.index_[p] for p in context if p in self.index_]
-        if method == "Popularity" or not idx:
+        recent = self.recent_popularity_.get(customer_type, self.recent_popularity_[None])
+        if method == "Popularity":
             score = self.popularity_.copy()
+        elif not idx:
+            score = recent.copy()
         elif method == "Association Rules":
             score = self.rule_score_[idx].sum(axis=0)
         elif method == "Item-Item CF":
@@ -109,7 +151,7 @@ class Recommender:
         elif method == "Hybrid":
             cf = self.similarity_[idx].sum(axis=0)
             cf = cf / cf.max() if cf.max() > 0 else cf
-            score = weight * cf + (1 - weight) * self.popularity_
+            score = weight * cf + (1 - weight) * recent
         else:
             raise ValueError(method)
         score = score.astype(float)
@@ -118,8 +160,17 @@ class Recommender:
         return score
 
     def recommend(self, context, n: int = TOP_N_RECOMMENDATIONS, method: str = "Hybrid",
-                  weight: float = 0.5) -> list:
-        score = self.scores(context, method, weight)
+                  weight: float = 0.5, customer_type=None, history=()) -> list:
+        """
+        Top-n products for a context. For a customer, pass `customer_type` and
+        `history` (every product they bought): with the Hybrid method, Store
+        customers then get their past products first ("Buy again").
+        """
+        score = self.scores(context, method, weight, customer_type)
+        if method == "Hybrid" and self.rebuy_for_stores and customer_type == "Store":
+            idx = [self.index_[p] for p in history if p in self.index_]
+            popularity = self.recent_popularity_.get(customer_type, self.recent_popularity_[None])
+            score[idx] = np.where(self.allowed_[idx], 1.0 + popularity[idx], -np.inf)
         top = np.argsort(-score)[:n]
         return [self.products_[i] for i in top if np.isfinite(score[i])]
 
@@ -153,19 +204,36 @@ def build_tasks(train: pd.DataFrame, test: pd.DataFrame, known: set):
             held_out = items[rng.integers(len(items))]
             basket_tasks.append(([p for p in items if p != held_out], held_out))
 
-    history = train.groupby("customerid")["productid"].apply(recent_context)
+    recent = train.groupby("customerid")["productid"].apply(recent_context)
+    bought = train.groupby("customerid")["productid"].apply(set)
+    types = customer_types(train)
     future = test.groupby("customerid")["productid"].apply(set)
-    customers = history.index.intersection(future.index)
-    next_tasks = [(history[c], future[c]) for c in customers]
+    customers = recent.index.intersection(future.index)
+    # (recent products as context, products bought later, everything bought before, customer type)
+    next_tasks = [(recent[c], future[c], bought[c], types.get(c)) for c in customers]
     return basket_tasks, next_tasks
 
 
+def customer_types(baskets: pd.DataFrame) -> pd.Series:
+    if "customer_type" not in baskets:
+        return pd.Series(dtype=object)
+    return baskets.groupby("customerid")["customer_type"].first()
+
+
 def basket_hit(model, tasks, n, method, weight=0.5) -> float:
+    """Product-page task: the viewer is unknown, so no customer type."""
     return float(np.mean([held in model.recommend(ctx, n, method, weight) for ctx, held in tasks]))
 
 
-def next_hit(model, tasks, n, method, weight=0.5) -> float:
-    return float(np.mean([bool(set(model.recommend(ctx, n, method, weight)) & fut) for ctx, fut in tasks]))
+def next_hits(model, tasks, n, method, weight=0.5) -> tuple[float, float]:
+    """(hit on any later purchase, hit on later purchases of NEW products only)."""
+    any_hits, new_hits = [], []
+    for ctx, future, bought, ctype in tasks:
+        recs = set(model.recommend(ctx, n, method, weight, customer_type=ctype, history=bought))
+        any_hits.append(bool(recs & future))
+        if future - bought:
+            new_hits.append(bool(recs & (future - bought)))
+    return float(np.mean(any_hits)), float(np.mean(new_hits))
 
 
 def tune_weights(baskets: pd.DataFrame, holdout_cutoff, n: int) -> dict:
@@ -174,7 +242,7 @@ def tune_weights(baskets: pd.DataFrame, holdout_cutoff, n: int) -> dict:
     model = Recommender().fit(train)
     basket_tasks, next_tasks = build_tasks(train, validation, set(model.products_))
     basket_scores = {w: basket_hit(model, basket_tasks, n, "Hybrid", w) for w in WEIGHT_GRID}
-    next_scores = {w: next_hit(model, next_tasks, n, "Hybrid", w) for w in WEIGHT_GRID}
+    next_scores = {w: next_hits(model, next_tasks, n, "Hybrid", w)[0] for w in WEIGHT_GRID}
     weights = {"basket": max(basket_scores, key=basket_scores.get), "customer": max(next_scores, key=next_scores.get)}
     print(f"  validation basket hit@{n} by weight: {', '.join(f'{w}: {v:.3f}' for w, v in basket_scores.items())}")
     print(f"  validation next-purchase hit@{n} by weight: {', '.join(f'{w}: {v:.3f}' for w, v in next_scores.items())}")
@@ -188,15 +256,17 @@ def evaluate(train: pd.DataFrame, test: pd.DataFrame, weights: dict, n: int = TO
 
     rows = []
     for method in METHODS:
+        next_any, next_new = next_hits(model, next_tasks, n, method, weights["customer"])
         rows.append({
             "method": method,
             f"basket_hit@{n}": basket_hit(model, basket_tasks, n, method, weights["basket"]),
-            f"next_purchase_hit@{n}": next_hit(model, next_tasks, n, method, weights["customer"]),
+            f"next_purchase_hit@{n}": next_any,
+            f"next_purchase_new_hit@{n}": next_new,
             "basket_tasks": len(basket_tasks),
             "next_purchase_customers": len(next_tasks),
         })
         print(f"  {method:18s} basket hit@{n} {rows[-1][f'basket_hit@{n}']:.3f} | "
-              f"next-purchase hit@{n} {rows[-1][f'next_purchase_hit@{n}']:.3f}")
+              f"next-purchase hit@{n} {next_any:.3f} (new products only {next_new:.3f})")
     return pd.DataFrame(rows)
 
 
@@ -233,11 +303,16 @@ def product_recommendations(model: Recommender, names: pd.Series, n: int, weight
 def customer_recommendations(model: Recommender, baskets: pd.DataFrame, names: pd.Series,
                              n: int, weight: float) -> pd.DataFrame:
     history = baskets.groupby("customerid")["productid"].apply(recent_context)
+    bought = baskets.groupby("customerid")["productid"].apply(set)
+    types = customer_types(baskets)
     rows = []
     for customer, recent in history.items():
-        for rank, rec in enumerate(model.recommend(recent, n, "Hybrid", weight), start=1):
+        recs = model.recommend(recent, n, "Hybrid", weight, customer_type=types.get(customer),
+                               history=bought[customer])
+        for rank, rec in enumerate(recs, start=1):
             rows.append({"customerid": customer, "rank": rank, "recommended_productid": rec,
-                         "recommended_name": names.get(rec)})
+                         "recommended_name": names.get(rec),
+                         "reason": "Buy again" if rec in bought[customer] else "New for you"})
     return pd.DataFrame(rows)
 
 
@@ -283,6 +358,8 @@ def main():
 
     pop = eval_idx.loc["Popularity", f"basket_hit@{n}"]
     pop_next = eval_idx.loc["Popularity", f"next_purchase_hit@{n}"]
+    pop_new = eval_idx.loc["Popularity", f"next_purchase_new_hit@{n}"]
+    buy_again = int((by_customer["reason"] == "Buy again").sum())
     rules_view = by_product[by_product["source"] == "bought together"]
     top_rules = rules_view[rules_view["orders_together"] >= 50].sort_values("confidence", ascending=False)
     top_rules = top_rules.drop_duplicates(subset=["productid"]).head(10)
@@ -294,18 +371,24 @@ def main():
         f"({test['salesorderid'].nunique():,} orders).",
         "",
         f"**Method: Hybrid (item-item CF blended with popularity)**, weight tuned on the "
-        f"{HOLDOUT_DAYS} days before the holdout (basket w={weights['basket']}, customer w={weights['customer']}).",
+        f"{HOLDOUT_DAYS} days before the holdout (basket w={weights['basket']}, customer w={weights['customer']}). "
+        f"Popularity in the blend is recency-weighted (half-life {POPULARITY_HALF_LIFE_DAYS} days) and, for "
+        f"customers, by customer type; resellers get products they bought before first "
+        f"({'on' if REBUY_FOR_STORES else 'off'}).",
         "",
         f"- Product page (basket completion) hit@{n}: **{eval_idx.loc[best, f'basket_hit@{n}']:.1%}** "
         f"vs popularity {pop:.1%}",
         f"- Customer next purchase hit@{n}: **{eval_idx.loc[best, f'next_purchase_hit@{n}']:.1%}** "
         f"vs popularity {pop_next:.1%}",
+        f"- Customer next purchase, new products only: {eval_idx.loc[best, f'next_purchase_new_hit@{n}']:.1%} "
+        f"vs popularity {pop_new:.1%} (re-orders excluded)",
         "",
         df_to_markdown(evaluation),
         "",
         f"- {rules:,} association rules (pairs bought together in ≥{MIN_PAIR_ORDERS} orders with lift > 1)",
         f"- Recommendations for {metrics['products_with_recommendations']} products and "
-        f"{metrics['customers_with_recommendations']:,} customers (only currently-selling products are suggested)",
+        f"{metrics['customers_with_recommendations']:,} customers (only currently-selling products are suggested; "
+        f"{buy_again:,} customer suggestions are \"Buy again\")",
         "",
         "## Strongest product associations (≥50 shared orders)",
         "",

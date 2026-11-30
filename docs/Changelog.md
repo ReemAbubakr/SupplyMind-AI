@@ -1,5 +1,32 @@
 # Changelog
 
+## November 2026 — Model improvements and live data
+
+All changes measured on the real AdventureWorks data with the same time-based protocol: decided on
+earlier windows, then checked once on the held-out period.
+
+### Improved
+- **Forecasting:** recency-weighted training (half-life 12 months). Test WAPE 17.7% → **17.1%**
+  (16.7% better than naive, was 13.9%). Fits run single-threaded: weighted boosting was 3x slower
+  with 4 threads on these small training sets.
+- **Churn risk:** the recency rule scored AUC 0.29 (worse than random) for predicting who stops
+  buying; replaced by a logistic regression per customer type trained on real outcomes:
+  out-of-time AUC **0.79** (stores 0.95). The rule remains as a fallback.
+- **Recommendations:** recent and customer-type popularity in the hybrid, and "buy again" for
+  resellers. Product page hit@5 42.1% → **42.8%**; customer next purchase 51.7% → **55.2%**. A
+  new-products-only hit rate is now reported too (50.3%, was 51.3%), so re-orders can't hide a drop.
+
+### Tried and not adopted
+- Product-model, subcategory, company-wide and reseller/online demand features for forecasting:
+  better on one evaluation window, worse on the other.
+
+### Live data
+- `python run_pipeline.py --watch 15`: re-extracts every 15 minutes and retrains only when the data
+  changed; on failure the previous results stay in place and it retries.
+- The dashboard re-reads files when they change and reloads itself within 30 s of a finished run.
+- A month still in progress (last order before month end) is never treated as complete.
+- `database/sql/extract_sales.sql` computes `linetotal`, which some PostgreSQL ports don't have.
+
 ## November 2026 — Project completed
 
 ### Where the project stood (last commit, August 2026)

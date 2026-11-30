@@ -86,5 +86,5 @@ Rows: **10** · Columns: **8** · Duplicate rows: **0**
 | region_group      | str     |       0 |        0 |          3 |             |              |
 | salesytd          | float64 |       0 |        0 |         10 | 2.40218e+06 |  1.05109e+07 |
 | saleslastyear     | float64 |       0 |        0 |         10 | 1.30795e+06 |  5.69399e+06 |
-| costytd           | float64 |       0 |        0 |          1 | 0           |  0           |
-| costlastyear      | float64 |       0 |        0 |          1 | 0           |  0           |
+| costytd           | int64   |       0 |        0 |          1 | 0           |  0           |
+| costlastyear      | int64   |       0 |        0 |          1 | 0           |  0           |
