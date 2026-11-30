@@ -23,7 +23,7 @@ INVENTORY_STATUS_COLOR = {
 }
 
 INK, INK_2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
+FONT = '"Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif'  # matches the app font
 
 pio.templates["supplymind"] = go.layout.Template(
     layout=dict(

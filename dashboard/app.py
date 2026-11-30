@@ -6,6 +6,7 @@ SupplyMind-AI dashboard (Phase 10).
 Reads the CSV/JSON outputs written by run_pipeline.py — no database needed.
 """
 
+import html
 import json
 import sys
 from pathlib import Path
@@ -24,6 +25,8 @@ from dashboard.theme import (  # noqa: E402
 )
 
 st.set_page_config(page_title="SupplyMind-AI", page_icon="📦", layout="wide")
+st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text(encoding='utf-8')}</style>",
+            unsafe_allow_html=True)
 
 
 # ============================================================
@@ -72,14 +75,23 @@ def reload_when_results_change():
 def require(*paths: Path) -> bool:
     missing = [p for p in paths if not p.exists()]
     if missing:
-        st.warning("Outputs not found. Run `python run_pipeline.py` first.\n\nMissing: "
-                   + ", ".join(str(p.relative_to(ROOT)) for p in missing))
+        st.info("Results for this page aren't available yet. They will appear here after the next "
+                "model run.", icon=":material/hourglass_empty:")
         return False
     return True
 
 
 def product_names() -> pd.Series:
     return csv(FEATURE_DIR / "products" / "product_features.csv").set_index("productid")["name"]
+
+
+def page_header(title: str, subtitle: str, eyebrow: str = "SupplyMind-AI"):
+    st.markdown(
+        f'<div class="sm-hero"><span class="sm-eyebrow">{html.escape(eyebrow)}</span>'
+        f'<div class="sm-title">{html.escape(title)}</div>'
+        f'<p class="sm-subtitle">{html.escape(subtitle)}</p></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def show(fig):
@@ -96,8 +108,7 @@ def show_table(df: pd.DataFrame, label: str = "Show data"):
 # ============================================================
 
 def page_overview():
-    st.title("SupplyMind-AI")
-    st.caption("AI-powered supply chain analytics on AdventureWorks")
+    page_header("Supply chain overview", "AI-powered supply chain analytics on AdventureWorks", "Overview")
 
     totals_path = FEATURE_DIR / "demand" / "monthly_total_demand.csv"
     if not require(totals_path, OUTPUT_DIR / "forecasting" / "metrics.json", OUTPUT_DIR / "inventory" / "metrics.json"):
@@ -142,7 +153,7 @@ def page_overview():
 
 
 def page_forecast():
-    st.title("Demand Forecasting")
+    page_header("Demand forecasting", "Next-month demand per product, with 80% prediction intervals", "Forecast")
     paths = [OUTPUT_DIR / "forecasting" / f for f in
              ["model_comparison.csv", "test_predictions.csv", "demand_forecast.csv", "metrics.json"]]
     if not require(*paths):
@@ -207,7 +218,7 @@ def page_forecast():
 
 
 def page_inventory():
-    st.title("Inventory Optimization")
+    page_header("Inventory optimization", "Stock status, reorder points and recommended orders", "Inventory")
     path = OUTPUT_DIR / "inventory" / "inventory_recommendations.csv"
     if not require(path, OUTPUT_DIR / "inventory" / "metrics.json"):
         return
@@ -252,7 +263,8 @@ def page_inventory():
 
 
 def page_customers():
-    st.title("Customer Segmentation")
+    page_header("Customer segmentation", "Who buys, how often, how much, and who is at risk of leaving",
+                "Customers")
     paths = [OUTPUT_DIR / "segmentation" / f for f in ["segment_profiles.csv", "customer_segments.csv", "metrics.json"]]
     if not require(*paths):
         return
@@ -298,7 +310,7 @@ def page_customers():
 
 
 def page_recommendations():
-    st.title("Product Recommendations")
+    page_header("Product recommendations", "Bought-together and next-purchase suggestions", "Recommendations")
     paths = [OUTPUT_DIR / "recommendation" / f for f in
              ["product_recommendations.csv", "customer_recommendations.csv", "evaluation.csv", "metrics.json"]]
     if not require(*paths):
@@ -346,11 +358,26 @@ PAGES = {
     "Recommendations": page_recommendations,
 }
 
+ICONS = {
+    "Overview": ":material/space_dashboard:",
+    "Demand Forecast": ":material/trending_up:",
+    "Inventory": ":material/inventory_2:",
+    "Customers": ":material/groups:",
+    "Recommendations": ":material/recommend:",
+}
+
 with st.sidebar:
-    st.header("SupplyMind-AI")
-    page = st.radio("Page", list(PAGES), label_visibility="collapsed")
-    st.caption("Data: AdventureWorks · Models retrain with `python run_pipeline.py` "
-               "(or keep them current with `--watch 15`)")
+    st.markdown(
+        '<div class="sm-brand"><div class="sm-logo">SM</div>'
+        '<div><div class="sm-brand-name">SupplyMind-AI</div>'
+        '<div class="sm-brand-tag">Supply chain intelligence</div></div></div>'
+        '<div class="sm-nav-label">Menu</div>',
+        unsafe_allow_html=True,
+    )
+    page = st.radio("Page", list(PAGES), format_func=lambda p: f"{ICONS[p]}&nbsp;&nbsp;{p}",
+                    label_visibility="collapsed")
+    st.divider()
+    st.caption("Data: AdventureWorks sample database")
     reload_when_results_change()
 
 PAGES[page]()

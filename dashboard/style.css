@@ -1,22 +1,39 @@
 /* SupplyMind-AI dashboard styles — layered on top of .streamlit/config.toml.
-   Only stable data-testid / role selectors are used so Streamlit upgrades don't break them. */
+   Uses Streamlit's stable data-testid / role hooks plus our own .sm-* classes. */
 
 :root {
+    --sm-bg: #f5f7fa;
     --sm-surface: #ffffff;
     --sm-border: #e3e7ee;
-    --sm-ink: #191919;
-    --sm-ink-2: #5f6670;
+    --sm-border-strong: #d3d9e3;
+    --sm-ink: #141821;
+    --sm-ink-2: #5b6472;
+    --sm-ink-3: #8a93a1;
     --sm-accent: #257de0;
+    --sm-accent-2: #1757ac;
     --sm-accent-soft: #e8f1fc;
-    --sm-radius: 12px;
+    --sm-accent-grad: linear-gradient(135deg, #2f8cf0 0%, #1757ac 100%);
+    --sm-radius: 14px;
+    --sm-radius-sm: 9px;
     --sm-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+    --sm-shadow-hover: 0 4px 10px rgba(16, 24, 40, 0.06), 0 12px 24px -8px rgba(16, 24, 40, 0.12);
+    --sm-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* ---------- Layout ---------- */
+/* =========================================================
+   App shell
+   ========================================================= */
+.stApp {
+    background:
+        radial-gradient(1200px 380px at 85% -120px, rgba(37, 125, 224, 0.10), transparent 70%),
+        radial-gradient(900px 300px at 10% -140px, rgba(0, 184, 148, 0.07), transparent 70%),
+        var(--sm-bg);
+}
+
 .block-container {
     max-width: 1440px;
-    padding-top: 2.25rem;
-    padding-bottom: 3rem;
+    padding-top: 2rem;
+    padding-bottom: 4rem;
 }
 
 header[data-testid="stHeader"] {
@@ -25,51 +42,155 @@ header[data-testid="stHeader"] {
 
 footer { visibility: hidden; }
 
-/* ---------- Typography ---------- */
-h1 {
-    font-weight: 700 !important;
-    letter-spacing: -0.02em;
-    padding-bottom: 0.25rem !important;
+/* Gentle entrance for page content */
+[data-testid="stMain"] .block-container > div,
+.main .block-container > div {
+    animation: sm-rise 0.35s var(--sm-ease) both;
 }
 
-h2, h3 {
-    font-weight: 650 !important;
-    letter-spacing: -0.01em;
-    margin-top: 1.25rem !important;
+@keyframes sm-rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
 }
 
-[data-testid="stCaptionContainer"] {
+/* =========================================================
+   Page header (.sm-hero from page_header())
+   ========================================================= */
+.sm-hero {
+    margin: 0 0 1.25rem;
+    padding: 0.25rem 0 1.1rem;
+    border-bottom: 1px solid var(--sm-border);
+}
+
+.sm-eyebrow {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    margin-bottom: 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--sm-accent-2);
+    background: var(--sm-accent-soft);
+    border: 1px solid rgba(37, 125, 224, 0.18);
+    border-radius: 999px;
+}
+
+.sm-title {
+    font-size: clamp(1.7rem, 2.4vw, 2.25rem);
+    font-weight: 750;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--sm-ink);
+}
+
+.sm-subtitle {
+    margin: 0.35rem 0 0 !important;
+    font-size: 1.02rem;
     color: var(--sm-ink-2);
 }
 
-/* ---------- KPI cards ---------- */
+/* =========================================================
+   Typography
+   ========================================================= */
+h1, h2, h3 {
+    color: var(--sm-ink);
+    letter-spacing: -0.015em;
+}
+
+/* Section headings (st.subheader) get an accent marker */
+[data-testid="stMain"] h3,
+.main h3 {
+    position: relative;
+    font-size: 1.15rem !important;
+    font-weight: 700 !important;
+    margin-top: 1.75rem !important;
+    padding-left: 0.85rem !important;
+}
+
+[data-testid="stMain"] h3::before,
+.main h3::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 4px;
+    border-radius: 4px;
+    background: var(--sm-accent-grad);
+}
+
+/* Hide the hover anchor-link icons next to headings */
+[data-testid="stHeaderActionElements"],
+h1 a[href^="#"], h2 a[href^="#"], h3 a[href^="#"] {
+    display: none !important;
+}
+
+[data-testid="stCaptionContainer"] {
+    color: var(--sm-ink-3);
+}
+
+/* =========================================================
+   KPI cards
+   ========================================================= */
 [data-testid="stMetric"] {
+    position: relative;
+    height: 100%;
+    padding: 1.1rem 1.2rem 1rem;
     background: var(--sm-surface);
     border: 1px solid var(--sm-border);
     border-radius: var(--sm-radius);
-    padding: 1rem 1.15rem;
     box-shadow: var(--sm-shadow);
-    height: 100%;
+    overflow: hidden;
+    transition: transform 0.2s var(--sm-ease), box-shadow 0.2s var(--sm-ease), border-color 0.2s;
+}
+
+[data-testid="stMetric"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--sm-accent-grad);
+    opacity: 0.9;
+}
+
+[data-testid="stMetric"]:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--sm-shadow-hover);
+    border-color: var(--sm-border-strong);
 }
 
 [data-testid="stMetricLabel"] p {
-    font-size: 0.78rem !important;
-    font-weight: 600;
+    font-size: 0.74rem !important;
+    font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     color: var(--sm-ink-2);
 }
 
 [data-testid="stMetricValue"] {
-    font-size: 1.75rem;
-    font-weight: 700;
+    margin-top: 0.15rem;
+    font-size: 1.85rem;
+    font-weight: 750;
+    letter-spacing: -0.02em;
     color: var(--sm-ink);
     font-variant-numeric: tabular-nums;
 }
 
+/* Delta as a pill */
 [data-testid="stMetricDelta"] {
-    font-size: 0.82rem;
-    font-weight: 600;
+    display: inline-flex;
+    width: fit-content;
+    margin-top: 0.4rem;
+    padding: 0.12rem 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border-radius: 999px;
+    background: rgba(10, 172, 35, 0.10);
+}
+
+[data-testid="stMetricDelta"]:has(svg[data-testid="stMetricDeltaIcon-Down"]) {
+    background: rgba(220, 60, 61, 0.10);
 }
 
 /* Equal-height KPI rows */
@@ -78,61 +199,180 @@ h2, h3 {
     height: 100%;
 }
 
-/* ---------- Chart cards ---------- */
+/* =========================================================
+   Chart cards
+   ========================================================= */
 [data-testid="stPlotlyChart"] {
+    padding: 0.9rem 0.9rem 0.35rem;
     background: var(--sm-surface);
     border: 1px solid var(--sm-border);
     border-radius: var(--sm-radius);
-    padding: 0.75rem 0.75rem 0.25rem;
     box-shadow: var(--sm-shadow);
     overflow: hidden;
+    transition: box-shadow 0.2s var(--sm-ease), border-color 0.2s;
 }
 
-/* ---------- Tables & expanders ---------- */
+[data-testid="stPlotlyChart"]:hover {
+    box-shadow: var(--sm-shadow-hover);
+    border-color: var(--sm-border-strong);
+}
+
+/* Plotly toolbar: quieter until hovered */
+.modebar {
+    opacity: 0 !important;
+    transition: opacity 0.2s;
+}
+
+[data-testid="stPlotlyChart"]:hover .modebar {
+    opacity: 0.85 !important;
+}
+
+/* =========================================================
+   Tables
+   ========================================================= */
 [data-testid="stDataFrame"] {
+    background: var(--sm-surface);
+    border: 1px solid var(--sm-border);
     border-radius: var(--sm-radius);
-    overflow: hidden;
     box-shadow: var(--sm-shadow);
+    overflow: hidden;
 }
 
+/* =========================================================
+   Expanders
+   ========================================================= */
 [data-testid="stExpander"] details {
     background: var(--sm-surface);
     border: 1px solid var(--sm-border);
     border-radius: var(--sm-radius);
     box-shadow: var(--sm-shadow);
+    overflow: hidden;
 }
 
 [data-testid="stExpander"] summary {
+    padding: 0.8rem 1rem;
     font-weight: 600;
     color: var(--sm-ink-2);
+    transition: color 0.15s, background-color 0.15s;
 }
 
 [data-testid="stExpander"] summary:hover {
     color: var(--sm-accent);
+    background: #fafbfd;
 }
 
-/* ---------- Alerts ---------- */
+[data-testid="stExpander"] details[open] summary {
+    border-bottom: 1px solid var(--sm-border);
+}
+
+/* =========================================================
+   Inputs (select, multiselect, number)
+   ========================================================= */
+[data-testid="stWidgetLabel"] p {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--sm-ink-2);
+}
+
+[data-baseweb="select"] > div,
+[data-testid="stNumberInputContainer"] {
+    background: var(--sm-surface) !important;
+    border-radius: var(--sm-radius-sm) !important;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+[data-baseweb="select"] > div:focus-within,
+[data-testid="stNumberInputContainer"]:focus-within {
+    border-color: var(--sm-accent) !important;
+    box-shadow: 0 0 0 3px rgba(37, 125, 224, 0.15);
+}
+
+/* Multiselect chips */
+[data-baseweb="tag"] {
+    background: var(--sm-accent-soft) !important;
+    border: 1px solid rgba(37, 125, 224, 0.2);
+    border-radius: 999px !important;
+}
+
+[data-baseweb="tag"] span {
+    color: var(--sm-accent-2) !important;
+    font-weight: 600;
+}
+
+/* =========================================================
+   Alerts
+   ========================================================= */
 [data-testid="stAlert"] {
     border-radius: var(--sm-radius);
+    border: 1px solid var(--sm-border);
 }
 
-/* ---------- Sidebar navigation ---------- */
-[data-testid="stSidebar"] h2 {
-    font-size: 1.25rem;
-    font-weight: 700 !important;
-    margin-top: 0 !important;
-    color: var(--sm-accent);
+/* =========================================================
+   Sidebar
+   ========================================================= */
+[data-testid="stSidebar"] {
+    box-shadow: 1px 0 0 var(--sm-border);
 }
 
+[data-testid="stSidebarContent"] {
+    padding-top: 0.5rem;
+}
+
+.sm-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.25rem 0.25rem 1.25rem;
+}
+
+.sm-logo {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    font-size: 0.9rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #ffffff;
+    background: var(--sm-accent-grad);
+    border-radius: 11px;
+    box-shadow: 0 6px 14px -6px rgba(23, 87, 172, 0.6);
+}
+
+.sm-brand-name {
+    font-size: 1.08rem;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+    color: var(--sm-ink);
+    line-height: 1.2;
+}
+
+.sm-brand-tag {
+    font-size: 0.76rem;
+    color: var(--sm-ink-3);
+}
+
+.sm-nav-label {
+    padding: 0 0.8rem 0.4rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--sm-ink-3);
+}
+
+/* Radio group rendered as a nav menu */
 [data-testid="stSidebar"] [role="radiogroup"] {
     gap: 0.2rem;
 }
 
 [data-testid="stSidebar"] [role="radiogroup"] label {
+    position: relative;
     width: 100%;
     margin: 0;
-    padding: 0.55rem 0.8rem;
-    border-radius: 8px;
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--sm-radius-sm);
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -142,25 +382,85 @@ h2, h3 {
     display: none;
 }
 
-[data-testid="stSidebar"] [role="radiogroup"] label p {
+[data-testid="stSidebar"] [role="radiogroup"] label p,
+[data-testid="stSidebar"] [role="radiogroup"] label [data-testid="stIconMaterial"] {
     font-weight: 500;
     color: var(--sm-ink-2);
+    transition: color 0.15s ease;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label [data-testid="stIconMaterial"] {
+    font-size: 1.15rem;
+    vertical-align: -0.2em;
 }
 
 [data-testid="stSidebar"] [role="radiogroup"] label:hover {
     background: #f2f4f7;
 }
 
+[data-testid="stSidebar"] [role="radiogroup"] label:hover p {
+    color: var(--sm-ink);
+}
+
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
     background: var(--sm-accent-soft);
 }
 
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p {
-    color: var(--sm-accent);
-    font-weight: 650;
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked)::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--sm-accent);
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p,
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) [data-testid="stIconMaterial"] {
+    color: var(--sm-accent-2);
+    font-weight: 700;
 }
 
 [data-testid="stSidebar"] [role="radiogroup"] label:has(input:focus-visible) {
     outline: 2px solid var(--sm-accent);
     outline-offset: 1px;
+}
+
+[data-testid="stSidebar"] hr {
+    margin: 1.25rem 0 0.75rem;
+    border-color: var(--sm-border);
+}
+
+/* =========================================================
+   Scrollbars
+   ========================================================= */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: #c9d0da transparent;
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+    background: #c9d0da;
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: #aab3c0; }
+
+/* =========================================================
+   Small screens & reduced motion
+   ========================================================= */
+@media (max-width: 640px) {
+    .block-container { padding-top: 1.25rem; }
+    [data-testid="stMetricValue"] { font-size: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
 }
