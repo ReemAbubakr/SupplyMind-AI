@@ -34,6 +34,16 @@ def test_inventory_statuses():
     assert out.loc[3, "excess_units"] > 0
 
 
+def test_service_level_backtest_counts_covered_months(tmp_path):
+    from models.inventory import backtest_service_level
+    path = tmp_path / "test_predictions.csv"
+    pd.DataFrame({"actual": [10, 10, 30, 10], "prediction_model": [10, 10, 10, 10],
+                  "lower_bound": [5, 5, 5, 5], "upper_bound": [15, 15, 15, 15]}).to_csv(path, index=False)
+    result = backtest_service_level(path)       # buffer = 1.65 * 10 / 2.563 ~ 6.4 units
+    assert result["achieved"] == pytest.approx(0.75)
+    assert backtest_service_level(tmp_path / "missing.csv") == {}
+
+
 def test_eoq_formula():
     out = optimise(pd.DataFrame([inventory_row()])).iloc[0]
     expected = np.sqrt(2 * 30 * 12 * 50 / (0.25 * 100))

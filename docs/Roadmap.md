@@ -33,14 +33,14 @@
 - Streamlit dashboard (`dashboard/app.py`), results written back to the `ai` schema
 
 ## Engineering ✅
-- One-command pipeline (`run_pipeline.py`, `--watch` for live data), 28 pytest tests, GitHub Actions CI
+- One-command pipeline (`run_pipeline.py`, `--watch` for live data), model monitoring, 35 pytest tests, GitHub Actions CI
 
 ---
 
 ## Next ideas ⬜
 - FastAPI backend serving forecasts and recommendations
 - Docker Compose (PostgreSQL + pipeline + dashboard)
-- Model monitoring: track forecast accuracy and churn AUC across runs, alert on drift
+- Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand
 - Use real supplier lead times (`purchasing.productvendor.averageleadtime`) instead of a fixed 14 days
 - Cloud deployment (Streamlit Community Cloud / Azure / AWS)

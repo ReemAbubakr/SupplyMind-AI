@@ -6,7 +6,6 @@ SupplyMind-AI dashboard (Phase 10).
 Reads the CSV/JSON outputs written by run_pipeline.py — no database needed.
 """
 
-import html
 import json
 import sys
 from pathlib import Path
@@ -25,8 +24,6 @@ from dashboard.theme import (  # noqa: E402
 )
 
 st.set_page_config(page_title="SupplyMind-AI", page_icon="📦", layout="wide")
-st.markdown(f"<style>{(Path(__file__).parent / 'style.css').read_text(encoding='utf-8')}</style>",
-            unsafe_allow_html=True)
 
 
 # ============================================================
@@ -75,23 +72,14 @@ def reload_when_results_change():
 def require(*paths: Path) -> bool:
     missing = [p for p in paths if not p.exists()]
     if missing:
-        st.info("Results for this page aren't available yet. They will appear here after the next "
-                "model run.", icon=":material/hourglass_empty:")
+        st.warning("Outputs not found. Run `python run_pipeline.py` first.\n\nMissing: "
+                   + ", ".join(str(p.relative_to(ROOT)) for p in missing))
         return False
     return True
 
 
 def product_names() -> pd.Series:
     return csv(FEATURE_DIR / "products" / "product_features.csv").set_index("productid")["name"]
-
-
-def page_header(title: str, subtitle: str, eyebrow: str = "SupplyMind-AI"):
-    st.markdown(
-        f'<div class="sm-hero"><span class="sm-eyebrow">{html.escape(eyebrow)}</span>'
-        f'<div class="sm-title">{html.escape(title)}</div>'
-        f'<p class="sm-subtitle">{html.escape(subtitle)}</p></div>',
-        unsafe_allow_html=True,
-    )
 
 
 def show(fig):
@@ -107,8 +95,25 @@ def show_table(df: pd.DataFrame, label: str = "Show data"):
 # Pages
 # ============================================================
 
+def model_health():
+    """Warnings from models/monitoring.py (written on every pipeline run)."""
+    path = OUTPUT_DIR / "monitoring" / "health.json"
+    if not path.exists():
+        return
+    checks = pd.DataFrame(_read_json(path, path.stat().st_mtime)["checks"])
+    for _, c in checks[checks["status"] == "warning"].iterrows():
+        st.warning(f"**Model health: {c['check'].replace('_', ' ')}**: {c['detail']}")
+    ok = int((checks["status"] == "ok").sum())
+    history = OUTPUT_DIR / "monitoring" / "metrics_history.csv"
+    runs = len(csv(history)) if history.exists() else 0
+    with st.expander(f"Model health: {ok} of {len(checks)} checks OK · {runs} run(s) in history"):
+        st.dataframe(checks.assign(check=checks["check"].str.replace("_", " ")),
+                     width="stretch", hide_index=True)
+
+
 def page_overview():
-    page_header("Supply chain overview", "AI-powered supply chain analytics on AdventureWorks", "Overview")
+    st.title("SupplyMind-AI")
+    st.caption("AI-powered supply chain analytics on AdventureWorks")
 
     totals_path = FEATURE_DIR / "demand" / "monthly_total_demand.csv"
     if not require(totals_path, OUTPUT_DIR / "forecasting" / "metrics.json", OUTPUT_DIR / "inventory" / "metrics.json"):
@@ -126,6 +131,8 @@ def page_overview():
     c4.metric("Forecast error (WAPE)", f"{fc['test']['WAPE']:.1%}",
               f"{-fc['wape_improvement_vs_naive']:.1%} vs naive", delta_color="inverse")
     c5.metric("Critical stock alerts", inv["status_counts"].get("Stockout Risk", 0))
+
+    model_health()
 
     left, right = st.columns([3, 2])
     with left:
@@ -153,7 +160,7 @@ def page_overview():
 
 
 def page_forecast():
-    page_header("Demand forecasting", "Next-month demand per product, with 80% prediction intervals", "Forecast")
+    st.title("Demand Forecasting")
     paths = [OUTPUT_DIR / "forecasting" / f for f in
              ["model_comparison.csv", "test_predictions.csv", "demand_forecast.csv", "metrics.json"]]
     if not require(*paths):
@@ -218,7 +225,7 @@ def page_forecast():
 
 
 def page_inventory():
-    page_header("Inventory optimization", "Stock status, reorder points and recommended orders", "Inventory")
+    st.title("Inventory Optimization")
     path = OUTPUT_DIR / "inventory" / "inventory_recommendations.csv"
     if not require(path, OUTPUT_DIR / "inventory" / "metrics.json"):
         return
@@ -263,8 +270,7 @@ def page_inventory():
 
 
 def page_customers():
-    page_header("Customer segmentation", "Who buys, how often, how much, and who is at risk of leaving",
-                "Customers")
+    st.title("Customer Segmentation")
     paths = [OUTPUT_DIR / "segmentation" / f for f in ["segment_profiles.csv", "customer_segments.csv", "metrics.json"]]
     if not require(*paths):
         return
@@ -310,7 +316,7 @@ def page_customers():
 
 
 def page_recommendations():
-    page_header("Product recommendations", "Bought-together and next-purchase suggestions", "Recommendations")
+    st.title("Product Recommendations")
     paths = [OUTPUT_DIR / "recommendation" / f for f in
              ["product_recommendations.csv", "customer_recommendations.csv", "evaluation.csv", "metrics.json"]]
     if not require(*paths):
@@ -358,26 +364,11 @@ PAGES = {
     "Recommendations": page_recommendations,
 }
 
-ICONS = {
-    "Overview": ":material/space_dashboard:",
-    "Demand Forecast": ":material/trending_up:",
-    "Inventory": ":material/inventory_2:",
-    "Customers": ":material/groups:",
-    "Recommendations": ":material/recommend:",
-}
-
 with st.sidebar:
-    st.markdown(
-        '<div class="sm-brand"><div class="sm-logo">SM</div>'
-        '<div><div class="sm-brand-name">SupplyMind-AI</div>'
-        '<div class="sm-brand-tag">Supply chain intelligence</div></div></div>'
-        '<div class="sm-nav-label">Menu</div>',
-        unsafe_allow_html=True,
-    )
-    page = st.radio("Page", list(PAGES), format_func=lambda p: f"{ICONS[p]}&nbsp;&nbsp;{p}",
-                    label_visibility="collapsed")
-    st.divider()
-    st.caption("Data: AdventureWorks sample database")
+    st.header("SupplyMind-AI")
+    page = st.radio("Page", list(PAGES), label_visibility="collapsed")
+    st.caption("Data: AdventureWorks · Models retrain with `python run_pipeline.py` "
+               "(or keep them current with `--watch 15`)")
     reload_when_results_change()
 
 PAGES[page]()

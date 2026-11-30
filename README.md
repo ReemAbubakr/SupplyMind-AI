@@ -14,8 +14,8 @@ product recommendations — end to end, from PostgreSQL to an interactive dashbo
 
 | Module | Approach | Result (held-out data) |
 |---|---|---|
-| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), recency-weighted walk-forward retraining, conformal 80% intervals | WAPE **17.1%** vs 20.6% naive → **16.7% lower error**; interval coverage 86% |
-| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | 52 stock-out risks flagged, **$12.0M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
+| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), recency-weighted walk-forward retraining, conformal 80% intervals calibrated per volume group | WAPE **17.1%** vs 20.6% naive → **16.7% lower error** |
+| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | Backtested service level **95.6%** (target 95%); 50 stock-out risks flagged, **$12.0M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
 | **Customer Segmentation** | K-Means on log-RFM features, checked against hierarchical clustering; learned churn model | 5 named, actionable segments; ARI **0.85** vs Ward clustering; churn AUC **0.79** (old recency rule: 0.29) |
 | **Product Recommendation** | Item-item collaborative filtering blended with recent, customer-type popularity; "buy again" for resellers | "Also bought" hit@5 **42.8%** vs 25.8% popularity; next purchase hit@5 **55.2%** vs 51.6% |
 
@@ -60,7 +60,7 @@ python -m scripts.test_connection
 ### 3. Run the whole pipeline
 
 ```bash
-python run_pipeline.py                  # ETL → cleaning → validation → features → 4 models → ai schema
+python run_pipeline.py                  # ETL → cleaning → validation → features → 4 models → health checks → ai schema
 python run_pipeline.py --skip-etl       # reuse existing raw CSVs (no database needed)
 python run_pipeline.py --skip-db-load   # don't write results back to PostgreSQL
 python run_pipeline.py --from forecasting
@@ -107,7 +107,8 @@ pytest
 - Results written back to PostgreSQL in an `ai` schema (see the AI ERD)
 - Streamlit dashboard that refreshes itself after each run
 - `--watch` mode: results stay current as the database changes
-- 28 unit tests + GitHub Actions CI
+- Model monitoring: metric history per run + 5 health checks (demand shift, degradation, service level, churn, recommendations)
+- 35 unit tests + GitHub Actions CI
 
 ---
 
@@ -149,6 +150,7 @@ SupplyMind-AI
 │   ├── inventory.py             Phase 7
 │   ├── segmentation.py          Phase 8
 │   ├── recommendation.py        Phase 9
+│   ├── monitoring.py            health checks + metric history per run
 │   └── utils.py
 ├── dashboard/                   Phase 10 — Streamlit app
 ├── reports/                     generated markdown reports (validation, profile, model results)
@@ -217,7 +219,7 @@ Pages: Overview · Demand Forecast · Inventory · Customers · Recommendations.
 
 - FastAPI backend
 - Docker deployment
-- Scheduled retraining and model monitoring
+- Alerts (email / Teams) when a health check fails
 - Component planning from the bill of materials
 - Cloud deployment (AWS/Azure)
 

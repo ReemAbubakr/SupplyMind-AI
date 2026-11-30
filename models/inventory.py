@@ -53,6 +53,7 @@ from models.utils import df_to_markdown, save_metrics, save_output, write_report
 
 INVENTORY_DATASET = FEATURE_DIR / "inventory" / "inventory_dataset.csv"
 FORECAST_PATH = OUTPUT_DIR / "forecasting" / "demand_forecast.csv"
+TEST_PREDICTIONS_PATH = OUTPUT_DIR / "forecasting" / "test_predictions.csv"
 
 DAYS_PER_MONTH = 30.4
 
@@ -73,6 +74,31 @@ def interval_sigma(lower: pd.Series, upper: pd.Series) -> pd.Series:
     low_q, high_q = FORECAST_INTERVAL
     z_width = norm.ppf(high_q) - norm.ppf(low_q)
     return (upper - lower) / z_width
+
+
+def backtest_service_level(path=TEST_PREDICTIONS_PATH) -> dict:
+    """
+    Check the safety-stock rule on the forecasting test months: how often is
+    actual demand <= forecast + z * sigma (sigma from that month's interval)?
+    Target = norm.cdf(z), e.g. 95.1% for z = 1.65. One month of demand, before
+    lead-time scaling, so it isolates how well the uncertainty is sized.
+    """
+    if not path.exists():
+        return {}
+    t = pd.read_csv(path)
+    if not {"lower_bound", "upper_bound"} <= set(t.columns):
+        return {}
+    buffer = SERVICE_LEVEL_Z * interval_sigma(t["lower_bound"], t["upper_bound"])
+    covered = t["actual"] <= t["prediction_model"] + buffer
+    small = t["prediction_model"] < t["prediction_model"].median()
+    return {
+        "target": float(norm.cdf(SERVICE_LEVEL_Z)),
+        "achieved": float(covered.mean()),
+        "achieved_small_products": float(covered[small].mean()),
+        "achieved_large_products": float(covered[~small].mean()),
+        "buffer_units_vs_forecast": float(buffer.sum() / t["prediction_model"].sum()),
+        "product_months": int(len(t)),
+    }
 
 
 def optimise(df: pd.DataFrame) -> pd.DataFrame:
@@ -235,8 +261,10 @@ def main():
         "stock_value": float((df["current_stock"] * df["standardcost"]).sum()),
         "agreement_with_aw_reorder_points": float(active["agrees_with_aw_reorder_point"].mean()),
         "service_level_z": SERVICE_LEVEL_Z,
+        "service_level_backtest": backtest_service_level(),
     }
     save_metrics("inventory", metrics)
+    backtest = metrics["service_level_backtest"]
 
     top_orders = out[out["recommended_order"] > 0].sort_values(["priority", "order_value"], ascending=[True, False]).head(10)
     top_excess = out[out["excess_value"] > 0].sort_values("excess_value", ascending=False).head(10)
@@ -255,6 +283,10 @@ def main():
         f"of ${metrics['stock_value']:,.0f} total stock value",
         f"- Agreement with AdventureWorks' own reorder decision (order / don't order) on "
         f"active finished goods: {metrics['agreement_with_aw_reorder_points']:.0%}",
+        (f"- Safety-stock backtest on {backtest['product_months']:,} held-out product-months: forecast + safety "
+         f"buffer covered actual demand **{backtest['achieved']:.1%}** of the time (target {backtest['target']:.1%}; "
+         f"smaller products {backtest['achieved_small_products']:.1%}, larger {backtest['achieved_large_products']:.1%})"
+         if backtest else "- Safety-stock backtest: not available (run models.forecasting first)"),
         "",
         "## Status summary",
         "",

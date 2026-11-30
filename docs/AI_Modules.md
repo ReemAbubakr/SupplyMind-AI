@@ -17,7 +17,7 @@ and read `reports/*.md` for the current values.
 | Selection | lowest **validation** WAPE; test is used once for the final score |
 | Baselines | Naive (this month), Lag-2, Moving Average 3 / 6 (`scripts/forecasting/evaluate_baselines.py`) |
 | Candidates | HGB-Poisson, HGB-Poisson on a scale-free target, Random Forest (scale-free), Ensemble |
-| Intervals | 80% split-conformal: ratio of actual/forecast on validation scales each forecast |
+| Intervals | 80% split-conformal: ratio of actual/forecast on validation scales each forecast, calibrated separately per recent-volume group |
 | Recency weighting | training rows weighted 0.5^(age / 12 months), so the model adapts faster after a shift |
 
 **Results (test, Dec 2024 – Apr 2025 targets):**
@@ -30,7 +30,7 @@ and read `reports/*.md` for the current values.
 | Moving Average 3 | 22.5% | 15.0 |
 | Lag-2 (the old "naive") | 29.4% | 19.7 |
 
-The ensemble cuts the error by **16.7% vs Naive**; the 80% interval covers 86% of test actuals.
+The ensemble cuts the error by **16.7% vs Naive**; the 80% interval covers 87% of test actuals.
 WAPE = Σ|actual − forecast| / Σ actual (safe with the many zero-demand months).
 
 **How the recency weighting was chosen:** half-lives of 3, 6 and 12 months were compared on two
@@ -38,6 +38,19 @@ windows before the test period (the last 4 training months and the validation mo
 was the only setting that improved every candidate model on both windows; the test set was then
 checked once. Extra features (product-model, subcategory, company-wide and reseller/online demand)
 were also tried and **not** adopted: they helped one window and hurt the other.
+
+**Error analysis (test months):** the model beats naive on every volume tier and product age except
+**high-volume Accessories** (13.6% vs naive 12.0% WAPE), steady online sellers where "next month = this
+month" is very strong. Blending with naive, correcting bias and a faster-moving level were tested on the
+dev and validation windows: each helped one window and hurt the other (naive wins during demand shocks,
+the model wins in calm periods), so none was adopted. The `monitoring` stage instead warns when the model
+starts losing to naive.
+
+**Interval calibration:** one global ratio left the intervals lopsided (actual demand fell below the lower
+bound 0-4% of the time, above the upper bound 13.5%) and protected small products less than large ones.
+Factors are now calibrated per recent-volume group, using as many groups (up to 4) as keep at least 100
+validation rows each (2 on AdventureWorks; finer automatically as data grows). Small products get
+×0.20-×1.46, large ones ×0.47-×1.26.
 
 **Limitation:** during an abrupt shift (June 2024, when online orders quadrupled) the simple Naive
 forecast beat every model for a few months, because models learn from history. Retraining
@@ -69,9 +82,16 @@ Statuses: **Component** (not a finished good, demand comes from the bill of mate
 **Discontinued** (never reorder, clear stock) · **Stockout Risk** · **Reorder** · **Dead Stock** ·
 **Overstock** (> 6 months of cover) · **Healthy** · **Inactive**.
 
-**Results:** 186 active finished goods evaluated; 52 high-priority stock-out risks; $0.84M of recommended
+**Results:** 186 active finished goods evaluated; 50 stock-out risks (52 high-priority actions); $0.87M of recommended
 orders; $12.0M of excess stock (mostly $8.4M in discontinued products). The order / don't-order decision
 agrees with AdventureWorks' own `ReorderPoint` **92%** of the time.
+
+**Does the policy deliver its 95% service level?** Backtested on the 971 held-out product-months:
+forecast + safety buffer covered actual demand **95.6%** of the time (target 95.1%). With per-group
+intervals the result is the same overall but more even (smaller products 92.6% → 93.8%, larger
+98.6% → 97.3%) with **15% fewer buffer units**; today's recommended safety stock value fell 7.7%.
+An alternative that takes the buffer straight from the empirical 95th percentile of errors was tested
+and not adopted (95.9% with more stock). The backtest runs on every pipeline run.
 
 > AdventureWorks' `ProductInventory` is a static snapshot not driven by the sales history, so absolute
 > stock levels are illustrative; the policy logic transfers to real data.
@@ -113,6 +133,11 @@ individuals: many 2022–23 bike buyers came back for accessories, while recent 
 It ranked "New Low-Value" customers safest (0.13); the learned model ranks them most at risk (0.85).
 The rule remains as a fallback when a customer type has too little history to learn from.
 
+**Calibration:** out of time, the mean predicted churn was 68% vs 67% observed (Brier 0.174 vs 0.236 for a
+constant guess), and 88% of customers scored ≥ 0.8 (the dashboard's at-risk list) really did churn. The
+0.4-0.6 band is imprecise (53% predicted, 29% observed); recalibrating it would need a third time window,
+which the data is too short for.
+
 ---
 
 ## 4. Product Recommendation — `models/recommendation.py`
@@ -150,6 +175,22 @@ why that column is reported separately. Only products sold in the last 90 days a
 
 ---
 
+## 5. Monitoring — `models/monitoring.py`
+
+Runs after the models on every pipeline run (so `--watch` builds a history). It appends the run's key
+metrics to `outputs/monitoring/metrics_history.csv` and runs five health checks, shown on the dashboard's
+Overview page. Warnings never stop the pipeline.
+
+| Check | Warns when |
+|---|---|
+| forecast vs naive (recent) | the model's WAPE on the last 3 evaluated months is worse than naive: demand has probably shifted |
+| forecast degradation | test WAPE is more than 20% worse than the previous run |
+| safety stock | the backtested service level is more than 2 points below target |
+| churn model | out-of-time AUC below 0.60 or not better than the recency rule |
+| recommendations | the hybrid no longer beats popularity on product pages |
+
+---
+
 ## Where results are stored
 
 | Module | CSV / JSON | Database (`ai` schema) |
@@ -159,3 +200,4 @@ why that column is reported separately. Only products sold in the last 90 days a
 | Segmentation | `outputs/segmentation/` | `customersegment` |
 | Recommendation | `outputs/recommendation/` | `productrecommendation` |
 | All | `outputs/*/metrics.json` | `aimodel`, `prediction`, `modelmetric` |
+| Monitoring | `outputs/monitoring/` | n/a |

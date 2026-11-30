@@ -15,7 +15,8 @@ Run everything with `python run_pipeline.py` (`--list` shows the stages).
 | 9 | `inventory` | `python -m models.inventory` | `features/inventory/inventory_dataset.csv` + demand forecast | `outputs/inventory/`, `reports/inventory_results.md` |
 | 10 | `segmentation` | `python -m models.segmentation` | `features/customers/` | `outputs/segmentation/`, `reports/segmentation_results.md` |
 | 11 | `recommendation` | `python -m models.recommendation` | `features/products/order_baskets.csv` | `outputs/recommendation/`, `reports/recommendation_results.md` |
-| 12 | `load_db` | `python -m scripts.load_ai_results` | `outputs/` | `ai.*` tables in PostgreSQL |
+| 12 | `monitor` | `python -m models.monitoring` | `outputs/*/metrics.json`, test predictions | `outputs/monitoring/metrics_history.csv`, `health.json` (warnings, never stops the run) |
+| 13 | `load_db` | `python -m scripts.load_ai_results` | `outputs/` | `ai.*` tables in PostgreSQL |
 
 All paths above are relative to `database/data/` unless they start with `reports/`.
 

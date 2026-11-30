@@ -54,6 +54,7 @@
 | Features | `scripts/feature_engineering/` | `database/data/features/` |
 | Forecast dataset & baselines | `scripts/forecasting/` | `features/demand/forecasting_dataset.csv`, `outputs/forecasting/baseline_results.csv` |
 | AI models | `models/` | `database/data/outputs/<module>/`, `reports/*_results.md`, `artifacts/*.pkl` |
+| Monitoring | `models/monitoring.py` | `outputs/monitoring/` (metric history per run, health checks shown on the dashboard) |
 | Persistence | `scripts/load_ai_results.py`, `database/sql/ai_schema.sql` | `ai.*` tables (design: `database/erd/ai_erd.dml`) |
 | Presentation | `dashboard/app.py` | Streamlit web app |
 | Orchestration | `run_pipeline.py` | runs every stage in order |

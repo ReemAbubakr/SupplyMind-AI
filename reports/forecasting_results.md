@@ -7,7 +7,7 @@ Test months (feature month t): 2013-12-01 → 2014-04-01, 960 product-months.
 
 - Test WAPE **0.616** vs Naive **0.936** → **34.1%** lower error
 - Test MAE 38.22 units vs Naive 58.01
-- 80% prediction interval (split-conformal, calibrated on validation: forecast × 0.50 to × 1.51) covers **49.1%** of test actuals
+- 80% prediction interval (split-conformal, calibrated on validation separately for 2 recent-volume group(s): x0.40-x1.70; x0.75-x1.26) covers **45.5%** of test actuals
 
 ## All models
 

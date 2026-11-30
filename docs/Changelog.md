@@ -1,5 +1,26 @@
 # Changelog
 
+## November 2026: Error analysis, calibration and monitoring
+
+Approach: find where the models fail, check whether their probabilities and ranges can be trusted,
+test the decisions built on them, and watch them over time. Every change was decided on earlier
+windows and checked once on held-out data.
+
+### Improved
+- **Prediction intervals** are calibrated per recent-volume group (Mondrian conformal). The inventory
+  backtest keeps 95.6% service level with 15% fewer buffer units and a more even split between small
+  and large products; today's safety stock value is 7.7% lower.
+- **Inventory** now backtests its own safety-stock rule on held-out months (95.6% vs 95.1% target).
+- **Monitoring** stage (`models/monitoring.py`): metric history per run and five health checks,
+  including an early warning when the forecast starts losing to naive. Shown on the dashboard.
+
+### Investigated, not changed
+- Forecast blend with naive, bias correction and a faster-moving level: each helped one evaluation
+  window and hurt the other. The monitoring check covers the underlying risk (demand shocks).
+- Safety buffer from the empirical 95th percentile of errors: no better than the current rule.
+- Churn probabilities: calibrated on average (68% predicted vs 67% observed); the middle band is
+  imprecise but the data is too short for a separate recalibration window.
+
 ## November 2026 — Model improvements and live data
 
 All changes measured on the real AdventureWorks data with the same time-based protocol: decided on

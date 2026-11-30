@@ -34,6 +34,7 @@ STAGES = [
     ("inventory", "Optimise inventory", "models.inventory"),
     ("segmentation", "Segment customers", "models.segmentation"),
     ("recommendation", "Build product recommendations", "models.recommendation"),
+    ("monitor", "Check model health", "models.monitoring"),
     ("load_db", "Write results to the ai schema", "scripts.load_ai_results"),
 ]
 

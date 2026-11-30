@@ -5,7 +5,8 @@ from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 
 from models.forecasting import (
-    FEATURES, TARGET, AverageEnsemble, ScaledTargetRegressor, apply_interval, fit_interval, recency_weights, walk_forward,
+    FEATURES, TARGET, AverageEnsemble, ScaledTargetRegressor, apply_interval, apply_interval_groups, fit_interval,
+    fit_interval_groups, recency_weights, walk_forward,
 )
 from scripts.forecasting.build_forecasting_dataset import (
     add_forecasting_features, add_target, build_continuous_demand, create_time_split,
@@ -72,6 +73,25 @@ def test_walk_forward_never_trains_on_the_month_it_predicts():
     df.loc[df["month"] == months[-1], TARGET] = 1000.0   # leakage would pull predictions up
     preds = walk_forward(DummyRegressor(strategy="mean"), df, "test")
     assert np.allclose(preds, 1.0)
+
+
+def test_interval_groups_calibrate_small_and_large_products_separately():
+    rng = np.random.default_rng(1)
+    levels = np.r_[np.full(150, 10.0), np.full(150, 900.0)]            # small and large products
+    predicted = np.r_[np.full(150, 10.0), np.full(150, 900.0)]
+    noise = np.r_[rng.uniform(0.2, 2.5, 150), rng.uniform(0.9, 1.1, 150)]  # small ones far more volatile
+    actual = (predicted + 1) * noise - 1
+    calibration = fit_interval_groups(np.arange(1000.0), levels, actual, predicted)
+    assert len(calibration["factors"]) == 2                            # 3-4 groups would leave <100 rows
+    small, large = calibration["factors"]
+    assert small[1] > large[1] and small[0] < large[0]                 # wider interval for small products
+    lower, upper = apply_interval_groups([10.0, 900.0], [10.0, 900.0], calibration)
+    assert upper[0] / 11 > upper[1] / 901
+
+
+def test_interval_groups_fall_back_to_one_group_with_little_data():
+    calibration = fit_interval_groups(np.arange(100.0), np.arange(50.0), np.ones(50), np.ones(50))
+    assert calibration["edges"] == [] and len(calibration["factors"]) == 1
 
 
 def test_recency_weights_halve_every_half_life():
