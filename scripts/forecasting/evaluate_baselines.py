@@ -10,16 +10,22 @@ Forecasting definition:
 
 Baselines:
     1. Naive:
-       next-month demand = current-month demand
+       next-month demand = current-month demand (month t)
 
     2. Lag-2:
-       next-month demand = demand from two months ago
+       next-month demand = demand from month t-1
+       (two months before the target month)
 
     3. Moving Average 3:
-       next-month demand = average of previous 3 months
+       next-month demand = average of months t-2 .. t
 
     4. Moving Average 6:
-       next-month demand = average of previous 6 months
+       next-month demand = average of months t-5 .. t
+
+Fix (Nov 2026): the first version used `demand_lag_1` (month t-1) for the
+naive baseline and the shifted rolling means for MA-3/MA-6, so every
+baseline ignored the most recent month. Month t is fully known when we
+forecast t+1, so it is now included.
 
 Metrics:
     MAE
@@ -32,9 +38,11 @@ Important:
     by Day 1. This prevents the baseline from accidentally using rows
     from the filtered modeling dataset as if they were consecutive
     calendar months.
-"""
 
-from pathlib import Path
+    The test set is the `split == "test"` rows saved by Day 1, so no
+    date is hard-coded and the evaluation works for any AdventureWorks
+    version (2011-2014 or the newer shifted dates).
+"""
 
 import numpy as np
 import pandas as pd
@@ -49,35 +57,20 @@ from sklearn.metrics import (
 # PATHS
 # ============================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from config.config import FEATURE_DIR, OUTPUT_DIR as MODEL_OUTPUT_DIR
 
-DATASET_PATH = (
-    PROJECT_ROOT
-    / "database"
-    / "data"
-    / "features"
-    / "demand"
-    / "forecasting_dataset.csv"
-)
+DATASET_PATH = FEATURE_DIR / "demand" / "forecasting_dataset.csv"
 
-OUTPUT_DIR = (
-    PROJECT_ROOT
-    / "database"
-    / "data"
-    / "features"
-    / "demand"
-    / "forecasting"
-)
+OUTPUT_DIR = MODEL_OUTPUT_DIR / "forecasting"
 
 RESULTS_PATH = OUTPUT_DIR / "baseline_results.csv"
 
-
-# ============================================================
-# CONFIGURATION
-# ============================================================
-
-# This must match the Day 1 test period.
-TEST_START = pd.Timestamp("2014-01-01")
+BASELINES = {
+    "Naive": "prediction_naive",
+    "Lag-2": "prediction_lag_2",
+    "Moving Average 3": "prediction_ma_3",
+    "Moving Average 6": "prediction_ma_6",
+}
 
 
 # ============================================================
@@ -110,10 +103,10 @@ def load_dataset() -> pd.DataFrame:
         "productid",
         "quantity_sold",
         "demand_lag_1",
-        "demand_lag_2",
-        "demand_rolling_mean_3",
-        "demand_rolling_mean_6",
+        "demand_mean_3_incl",
+        "demand_mean_6_incl",
         "target_next_month_demand",
+        "split",
     }
 
     missing_columns = (
@@ -145,17 +138,14 @@ def create_predictions(df: pd.DataFrame) -> pd.DataFrame:
 
     Therefore:
 
+        quantity_sold
+            = demand in the current month t
+
         demand_lag_1
-            = previous calendar month's demand
+            = demand in month t-1
 
-        demand_lag_2
-            = demand from two calendar months ago
-
-        demand_rolling_mean_3
-            = rolling mean of the previous 3 months
-
-        demand_rolling_mean_6
-            = rolling mean of the previous 6 months
+        demand_mean_3_incl / demand_mean_6_incl
+            = mean demand of the last 3 / 6 months, including month t
     """
 
     df = df.copy()
@@ -173,7 +163,7 @@ def create_predictions(df: pd.DataFrame) -> pd.DataFrame:
     # Prediction for next month = 100
     #
     df["prediction_naive"] = (
-        df["demand_lag_1"]
+        df["quantity_sold"]
     )
 
     # --------------------------------------------------------
@@ -181,10 +171,10 @@ def create_predictions(df: pd.DataFrame) -> pd.DataFrame:
     # --------------------------------------------------------
     #
     # Predict next month's demand using demand from two
-    # months ago.
+    # months before the target month (t-1).
     #
     df["prediction_lag_2"] = (
-        df["demand_lag_2"]
+        df["demand_lag_1"]
     )
 
     # --------------------------------------------------------
@@ -192,10 +182,10 @@ def create_predictions(df: pd.DataFrame) -> pd.DataFrame:
     # --------------------------------------------------------
     #
     # Predict next month's demand using the average demand
-    # from the previous 3 months.
+    # of the last 3 months (t-2 .. t).
     #
     df["prediction_ma_3"] = (
-        df["demand_rolling_mean_3"]
+        df["demand_mean_3_incl"]
     )
 
     # --------------------------------------------------------
@@ -203,10 +193,10 @@ def create_predictions(df: pd.DataFrame) -> pd.DataFrame:
     # --------------------------------------------------------
     #
     # Predict next month's demand using the average demand
-    # from the previous 6 months.
+    # of the last 6 months (t-5 .. t).
     #
     df["prediction_ma_6"] = (
-        df["demand_rolling_mean_6"]
+        df["demand_mean_6_incl"]
     )
 
     return df
@@ -364,19 +354,17 @@ def main() -> None:
     # Select test set
     # --------------------------------------------------------
     #
-    # Day 1 test period:
-    #
-    # 2014-01-01 → 2014-05-01
+    # Day 1 stored the chronological split in `split`.
     #
 
     test = df[
-        df["month"] >= TEST_START
+        df["split"] == "test"
     ].copy()
 
     if test.empty:
         raise ValueError(
             "Test dataset is empty. "
-            f"No rows found from {TEST_START.date()} onward."
+            "Re-run build_forecasting_dataset.py."
         )
 
     print("\nTest period:")
@@ -422,12 +410,7 @@ def main() -> None:
     # Define baselines
     # --------------------------------------------------------
 
-    baselines = {
-        "Naive": "prediction_naive",
-        "Lag-2": "prediction_lag_2",
-        "Moving Average 3": "prediction_ma_3",
-        "Moving Average 6": "prediction_ma_6",
-    }
+    baselines = BASELINES
 
     # --------------------------------------------------------
     # Evaluate

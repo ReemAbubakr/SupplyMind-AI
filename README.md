@@ -2,15 +2,25 @@
 
 An AI-powered supply chain analytics platform built on the AdventureWorks database.
 
-SupplyMind-AI integrates data engineering, machine learning, and business intelligence to help organizations make smarter decisions about inventory, demand forecasting, customer segmentation, and product recommendations.
+SupplyMind-AI integrates data engineering, machine learning, and business intelligence to help
+organizations make smarter decisions about inventory, demand forecasting, customer segmentation, and
+product recommendations — end to end, from PostgreSQL to an interactive dashboard, with one command.
+
+![Dashboard overview](docs/images/overview.png)
 
 ---
 
-# 📌 Project Overview
+# 📊 Results
 
-SupplyMind-AI transforms raw operational data from AdventureWorks into actionable business insights through an end-to-end AI pipeline.
+| Module | Approach | Result (held-out data) |
+|---|---|---|
+| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), walk-forward retraining, conformal 80% intervals | WAPE **17.7%** vs 20.6% naive → **13.9% lower error**; interval coverage 84% |
+| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | 50 stock-out risks flagged, **$11.9M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
+| **Customer Segmentation** | K-Means on log-RFM features, checked against hierarchical clustering | 5 named, actionable segments; ARI **0.85** vs Ward clustering |
+| **Product Recommendation** | Item-item collaborative filtering blended with popularity, weights tuned on a validation window | "Also bought" hit@5 **42.1%** vs 25.8% popularity (+63%) |
 
-The project demonstrates how modern data engineering and machine learning techniques can be combined to improve supply chain decision-making.
+Every model is compared with a simple baseline on a time-based holdout it never saw during model
+selection. Full details: [`docs/AI_Modules.md`](docs/AI_Modules.md) and [`reports/`](reports/).
 
 ---
 
@@ -25,19 +35,68 @@ The project demonstrates how modern data engineering and machine learning techni
 
 ---
 
+# ⚡ Quick Start
+
+### 1. Install
+
+```bash
+git clone https://github.com/<your-github-username>/SupplyMind-AI.git
+cd SupplyMind-AI
+python -m venv .venv
+.venv\Scripts\activate          # Windows   (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+```
+
+### 2. Database
+
+Load AdventureWorks into PostgreSQL (for example with
+[AdventureWorks-for-Postgres](https://github.com/lorint/AdventureWorks-for-Postgres)), then copy
+`.env.example` to `.env` and fill in your connection details:
+
+```bash
+python -m scripts.test_connection
+```
+
+### 3. Run the whole pipeline
+
+```bash
+python run_pipeline.py                  # ETL → cleaning → validation → features → 4 models → ai schema
+python run_pipeline.py --skip-etl       # reuse existing raw CSVs (no database needed)
+python run_pipeline.py --skip-db-load   # don't write results back to PostgreSQL
+python run_pipeline.py --from forecasting
+python run_pipeline.py --list
+```
+
+About 45 seconds end to end.
+
+### 4. Open the dashboard
+
+```bash
+streamlit run dashboard/app.py
+```
+
+### 5. Run the tests
+
+```bash
+pytest
+```
+
+---
+
 # ✨ Features
 
-- PostgreSQL database integration
-- Automated ETL pipeline
-- Data validation and profiling
-- Data preprocessing
-- Exploratory Data Analysis (EDA)
-- Feature engineering
-- Demand Forecasting
-- Inventory Optimization
-- Customer Segmentation
-- Product Recommendation
-- Modular Python architecture
+- PostgreSQL database integration and automated ETL pipeline
+- Data cleaning with table-specific rules, **38 automated validation checks** (keys, foreign keys, ranges)
+- Data profiling reports
+- 10 feature-engineering scripts (sales, products, inventory, customers, territories, calendar, demand)
+- Automatic detection of incomplete months (partial first month / truncated last months)
+- Demand forecasting with leakage-safe, walk-forward evaluation and prediction intervals
+- Inventory optimization (safety stock, reorder point, EOQ, alerts)
+- Customer segmentation with churn risk
+- Product recommendation ("customers also bought" and per-customer)
+- Results written back to PostgreSQL in an `ai` schema (see the AI ERD)
+- Streamlit dashboard
+- 21 unit tests + GitHub Actions CI
 
 ---
 
@@ -45,13 +104,12 @@ The project demonstrates how modern data engineering and machine learning techni
 
 | Category | Technologies |
 |-----------|--------------|
-| Language | Python 3 |
+| Language | Python 3.11+ |
 | Database | PostgreSQL |
-| SQL | PostgreSQL SQL |
-| Data Processing | Pandas, NumPy |
+| Data Processing | Pandas, NumPy, SciPy |
 | Machine Learning | Scikit-learn |
-| Visualization | Matplotlib, Plotly |
-| Notebook | Jupyter Notebook |
+| Dashboard & Visualization | Streamlit, Plotly |
+| Testing & CI | Pytest, GitHub Actions |
 | Version Control | Git & GitHub |
 
 ---
@@ -60,28 +118,31 @@ The project demonstrates how modern data engineering and machine learning techni
 
 ```text
 SupplyMind-AI
-│
-├── database
+├── run_pipeline.py              one command for the whole pipeline
+├── config/config.py             DB settings (.env), paths, all model parameters
+├── database/
 │   ├── connection.py
-│   ├── sql
-│   ├── data
-│   │   ├── raw
-│   │   └── processed
-│
-├── scripts
-│   ├── etl.py
-│   ├── run_etl.py
-│   ├── process_data.py
-│   ├── profile_data.py
-│   ├── validate_data.py
-│
-├── notebooks
-│
-├── docs
-│
-├── reports
-│
-└── README.md
+│   ├── sql/                     extract_*.sql + ai_schema.sql
+│   ├── erd/                     business & AI ER diagrams
+│   └── data/                    raw / processed / features / outputs (generated, git-ignored)
+├── scripts/
+│   ├── run_etl.py, etl.py       extraction
+│   ├── process_data.py          cleaning
+│   ├── validate_data.py         validation checks
+│   ├── profile_data.py          profiling
+│   ├── feature_engineering/     10 feature builders + build_all_features.py
+│   ├── forecasting/             forecasting dataset + baselines
+│   └── load_ai_results.py       writes results to the ai schema
+├── models/
+│   ├── forecasting.py           Phase 6
+│   ├── inventory.py             Phase 7
+│   ├── segmentation.py          Phase 8
+│   ├── recommendation.py        Phase 9
+│   └── utils.py
+├── dashboard/                   Phase 10 — Streamlit app
+├── reports/                     generated markdown reports (validation, profile, model results)
+├── tests/                       pytest suite
+└── docs/                        architecture, data flow, features, AI modules, roadmap, changelog
 ```
 
 ---
@@ -92,8 +153,8 @@ Dataset: AdventureWorks
 
 Main Tables:
 
-- Production.Product
-- Production.ProductInventory
+- Production.Product (+ ProductSubcategory, ProductCategory)
+- Production.ProductInventory (+ Location)
 - Sales.Customer
 - Sales.SalesOrderHeader
 - Sales.SalesOrderDetail
@@ -101,111 +162,55 @@ Main Tables:
 
 Database documentation:
 
-- ER Diagram
-- Data Dictionary
+- [Business ER Diagram](database/erd/business_erd.png)
+- [AI Results ER Diagram](SupplyMind%20AI%20Schema.png) — implemented in `database/sql/ai_schema.sql`
+- [Data Dictionary](docs/Data_Dictionary.md)
 
 ---
 
-# 🔄 ETL Pipeline
+# 🔄 Pipeline
 
 ```
-AdventureWorks
-      │
+AdventureWorks (PostgreSQL)
+      │  SQL extraction
       ▼
- SQL Extraction
-      │
-      ▼
- Raw CSV Files
-      │
-      ▼
- Data Cleaning
-      │
-      ▼
- Processed Data
+ Raw CSV ──► cleaning ──► validation ──► profiling
       │
       ▼
  Feature Engineering
       │
+      ├──► Demand Forecasting ──► Inventory Optimization
+      ├──► Customer Segmentation
+      └──► Product Recommendation
+      │
       ▼
- AI Models
+ outputs/ + reports/ + ai schema ──► Streamlit dashboard
 ```
 
----
-
-# 🤖 AI Modules
-
-## 1. Demand Forecasting
-
-Predict future product demand using historical sales data.
-
-### Input
-
-- Historical sales
-- Product information
-- Inventory levels
-
-### Output
-
-- Forecasted demand
-- Confidence score
+More detail: [System Architecture](docs/System_Architecture.md) · [Data Flow](docs/Data_Flow.md) ·
+[Feature Engineering](docs/Feature_Engineering.md)
 
 ---
 
-## 2. Inventory Optimization
+# 🖥️ Dashboard
 
-Recommend inventory actions.
+| Demand forecast | Inventory |
+|---|---|
+| ![Forecast](docs/images/demand_forecast.png) | ![Inventory](docs/images/inventory.png) |
 
-### Output
-
-- Reorder alerts
-- Stock shortage prediction
-- Overstock detection
-
----
-
-## 3. Customer Segmentation
-
-Cluster customers based on purchasing behavior.
-
-Possible algorithms:
-
-- K-Means
-- Hierarchical Clustering
-
----
-
-## 4. Product Recommendation
-
-Recommend products frequently purchased together.
-
-Possible techniques:
-
-- Association Rules
-- Collaborative Filtering
-
----
-
-# 📊 Reports
-
-The project automatically generates:
-
-- Raw datasets
-- Processed datasets
-- Data profiles
-- Validation reports
-- Exploratory analysis
-- Feature datasets
+Pages: Overview · Demand Forecast · Inventory · Customers · Recommendations.
 
 ---
 
 # 📈 Future Improvements
 
 - FastAPI backend
-- Interactive dashboard
 - Docker deployment
-- CI/CD pipeline
-- Real-time demand prediction
+- Scheduled retraining and model monitoring
+- Component planning from the bill of materials
 - Cloud deployment (AWS/Azure)
+
+See the [Roadmap](docs/Roadmap.md) and [Changelog](docs/Changelog.md).
 
 ---
 
@@ -222,38 +227,3 @@ Misr International University
 # 📄 License
 
 MIT License
-
-# SupplyMind-AI System Architecture
-
-```
-                        PostgreSQL
-                    (AdventureWorks)
-                           │
-                           ▼
-                  SQL Extraction Layer
-                           │
-                           ▼
-                  Raw Data (CSV Files)
-                           │
-                           ▼
-                  Data Processing Layer
-        ┌──────────────────────────────────┐
-        │ Remove duplicates                │
-        │ Handle missing values            │
-        │ Convert data types               │
-        │ Validate datasets                │
-        └──────────────────────────────────┘
-                           │
-                           ▼
-                  Feature Engineering
-                           │
-      ┌──────────────┬──────────────┬──────────────┐
-      ▼              ▼              ▼              ▼
- Demand Forecast  Inventory      Customer      Recommendation
-                  Optimization   Segmentation
-      │              │              │              │
-      └──────────────┴──────────────┴──────────────┘
-                           │
-                           ▼
-                     Business Dashboard
-```

@@ -1,87 +1,46 @@
 # SupplyMind-AI Development Roadmap
 
-## Phase 1
+## Phase 1 — Project setup ✅
+- Project initialization, GitHub repository, PostgreSQL setup
 
-- Project initialization
-- GitHub repository
-- PostgreSQL setup
-
-✅ Completed
-
----
-
-## Phase 2
-
-- Database design
-- ER Diagram
+## Phase 2 — Database design ✅
+- Business ER diagram (`database/erd/business_erd.*`), AI results ER diagram (`database/erd/ai_erd.*`)
 - Data Dictionary
 
-✅ Completed
+## Phase 3 — ETL pipeline ✅
+- SQL extraction (`database/sql/extract_*.sql`), CSV generation (`scripts/run_etl.py`)
+
+## Phase 4 — Data cleaning, validation, profiling ✅
+- Table-specific cleaning rules, 38 automated checks (PK, FK, ranges), profile report
+
+## Phase 5 — Feature engineering ✅
+- 10 feature scripts, incomplete-month detection, forecasting dataset with leakage-safe split
+
+## Phase 6 — Demand forecasting ✅
+- Day 1: forecasting dataset · Day 2: baselines (bug fixed) · Day 3: ML models, walk-forward evaluation,
+  conformal intervals → 13.9% lower WAPE than naive
+
+## Phase 7 — Inventory optimization ✅
+- Safety stock, reorder point, EOQ, status & priority, alerts
+
+## Phase 8 — Customer segmentation ✅
+- K-Means (+ hierarchical comparison), named segments, churn risk
+
+## Phase 9 — Product recommendation ✅
+- Association rules, item-item CF, validated hybrid
+
+## Phase 10 — Dashboard ✅
+- Streamlit dashboard (`dashboard/app.py`), results written back to the `ai` schema
+
+## Engineering ✅
+- One-command pipeline (`run_pipeline.py`), 21 pytest tests, GitHub Actions CI
 
 ---
 
-## Phase 3
-
-- ETL Pipeline
-- SQL extraction
-- CSV generation
-
-✅ Completed
-
----
-
-## Phase 4
-
-- Data Cleaning
-- Validation
-- Profiling
-
-🔄 In Progress
-
----
-
-## Phase 5
-
-- Feature Engineering
-
-⬜ Planned
-
----
-
-## Phase 6
-
-- Demand Forecasting
-
-⬜ Planned
-
----
-
-## Phase 7
-
-- Inventory Optimization
-
-⬜ Planned
-
----
-
-## Phase 8
-
-- Customer Segmentation
-
-⬜ Planned
-
----
-
-## Phase 9
-
-- Product Recommendation
-
-⬜ Planned
-
----
-
-## Phase 10
-
-- Dashboard
-
-⬜ Planned
+## Next ideas ⬜
+- FastAPI backend serving forecasts and recommendations
+- Docker Compose (PostgreSQL + pipeline + dashboard)
+- Scheduled monthly retraining and model monitoring (drift, forecast accuracy over time)
+- Use bill-of-materials (`production.billofmaterials`) to plan component demand
+- Use real supplier lead times (`purchasing.productvendor.averageleadtime`) instead of a fixed 14 days
+- Cloud deployment (Streamlit Community Cloud / Azure / AWS)

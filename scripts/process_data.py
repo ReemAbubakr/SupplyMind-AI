@@ -1,45 +1,128 @@
-from pathlib import Path
+"""
+Clean raw CSVs into database/data/processed/.
+
+Generic cleaning (all tables):
+    - strip column names and string values
+    - drop exact duplicate rows
+
+Table-specific rules:
+    products     unknown colour -> "Unknown", missing category -> "Unassigned",
+                 parse dates, booleans -> 0/1
+    sales        parse dates, booleans -> 0/1, drop lines with qty <= 0 or
+                 negative price, recompute missing line totals
+    inventory    negative quantities clipped to 0
+    customers    customer_type = Store / Individual
+    territories  nothing extra
+
+Every rule that changes rows is logged, so the effect is visible.
+"""
+
 import pandas as pd
 
-RAW_DIR = Path("database/data/raw")
-PROCESSED_DIR = Path("database/data/processed")
+from config.config import PROCESSED_DIR, RAW_DIR
 
-PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+BOOL_MAP = {"true": 1, "false": 0, "t": 1, "f": 0, "1": 1, "0": 0, "True": 1, "False": 0}
 
 
-def clean_dataframe(df):
+def to_int_flag(series: pd.Series) -> pd.Series:
+    """Normalise True/False, t/f or 1/0 columns to 0/1 integers."""
+    return series.astype(str).str.strip().map(BOOL_MAP).fillna(0).astype(int)
 
-    # remove duplicate rows
-    df = df.drop_duplicates()
 
-    # remove leading/trailing spaces from column names
-    df.columns = df.columns.str.strip()
+def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df.columns = df.columns.str.strip().str.lower()
 
-    # remove leading/trailing spaces from strings
-    for col in df.select_dtypes(include="object"):
+    for col in df.select_dtypes(include=["object", "string"]):
         df[col] = df[col].str.strip()
+
+    before = len(df)
+    df = df.drop_duplicates()
+    if before != len(df):
+        print(f"  removed {before - len(df)} duplicate rows")
 
     return df
 
 
+def clean_products(df: pd.DataFrame) -> pd.DataFrame:
+    df["color"] = df["color"].fillna("Unknown")
+    for col in ["category", "subcategory"]:
+        if col in df:
+            df[col] = df[col].fillna("Unassigned")
+    for col in ["sellstartdate", "sellenddate", "discontinueddate"]:
+        if col in df:
+            df[col] = pd.to_datetime(df[col], errors="coerce")
+    for col in ["makeflag", "finishedgoodsflag"]:
+        if col in df:
+            df[col] = to_int_flag(df[col])
+    df["is_active"] = df["sellenddate"].isna().astype(int) if "sellenddate" in df else 1
+    return df
+
+
+def clean_sales(df: pd.DataFrame) -> pd.DataFrame:
+    df["orderdate"] = pd.to_datetime(df["orderdate"])
+    if "onlineorderflag" in df:
+        df["onlineorderflag"] = to_int_flag(df["onlineorderflag"])
+    if "unitpricediscount" not in df:
+        df["unitpricediscount"] = 0.0
+
+    invalid = (df["orderqty"] <= 0) | (df["unitprice"] < 0)
+    if invalid.any():
+        print(f"  dropped {invalid.sum()} lines with non-positive qty / negative price")
+    df = df[~invalid].copy()
+
+    expected_total = df["orderqty"] * df["unitprice"] * (1 - df["unitpricediscount"])
+    if "linetotal" not in df:
+        df["linetotal"] = expected_total
+    else:
+        df["linetotal"] = df["linetotal"].fillna(expected_total)
+    return df
+
+
+def clean_inventory(df: pd.DataFrame) -> pd.DataFrame:
+    negative = df["quantity"] < 0
+    if negative.any():
+        print(f"  clipped {negative.sum()} negative stock quantities to 0")
+    df["quantity"] = df["quantity"].clip(lower=0)
+    return df
+
+
+def clean_customers(df: pd.DataFrame) -> pd.DataFrame:
+    if "storeid" in df:
+        df["customer_type"] = df["storeid"].notna().map({True: "Store", False: "Individual"})
+    else:
+        df["customer_type"] = "Individual"
+    return df
+
+
+TABLE_RULES = {
+    "products": clean_products,
+    "sales": clean_sales,
+    "inventory": clean_inventory,
+    "customers": clean_customers,
+}
+
+
 def process(csv_file):
-
     print(f"\nProcessing {csv_file.name}")
-
     df = pd.read_csv(csv_file)
-
     df = clean_dataframe(df)
 
+    rule = TABLE_RULES.get(csv_file.stem)
+    if rule:
+        df = rule(df)
+
     output = PROCESSED_DIR / csv_file.name
-
     df.to_csv(output, index=False)
-
-    print(f"Saved {output}")
+    print(f"  saved {output} ({len(df)} rows)")
+    return df
 
 
 def main():
-
-    csv_files = RAW_DIR.glob("*.csv")
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    csv_files = sorted(RAW_DIR.glob("*.csv"))
+    if not csv_files:
+        raise FileNotFoundError(f"No raw CSVs in {RAW_DIR}. Run the ETL first.")
 
     for file in csv_files:
         process(file)

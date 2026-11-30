@@ -9,40 +9,52 @@ Forecasting setup:
 Important:
     - Missing months inside a product's observed lifetime are treated as
       zero observed demand.
-    - Months before the first observed sale or after the last observed sale
-      are not created.
-    - All lag and rolling features use only historical information.
+    - Months before the first observed sale are not created. Months after
+      the last observed sale are only created for products that are still
+      active (no SellEndDate): for them, no sales really means zero demand.
+    - All lag and rolling features use only information up to month t.
+    - The chronological split is stored in a `split` column so baselines
+      and models are always evaluated on exactly the same test rows.
+
+Outputs:
+    forecasting_dataset.csv    labelled rows (target known) with `split`
+    forecast_inference.csv     rows for the latest month (target unknown)
+                               -> used to forecast the next, real month
 """
 
-from pathlib import Path
-
+import numpy as np
 import pandas as pd
+
+from config.config import (
+    FEATURE_DIR,
+    FORECAST_TRAIN_FRACTION,
+    FORECAST_VALIDATION_FRACTION,
+)
 
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEMAND_INPUT = FEATURE_DIR / "demand" / "monthly_product_demand.csv"
+PRODUCT_INPUT = FEATURE_DIR / "products" / "product_features.csv"
 
-DEMAND_INPUT = (
-    PROJECT_ROOT
-    / "database"
-    / "data"
-    / "features"
-    / "demand"
-    / "monthly_product_demand.csv"
-)
-
-OUTPUT_DIR = (
-    PROJECT_ROOT
-    / "database"
-    / "data"
-    / "features"
-    / "demand"
-)
+OUTPUT_DIR = FEATURE_DIR / "demand"
 
 OUTPUT_FILE = OUTPUT_DIR / "forecasting_dataset.csv"
+INFERENCE_FILE = OUTPUT_DIR / "forecast_inference.csv"
+
+# Lag/rolling features that must exist (6 months of history).
+FEATURE_COLUMNS = [
+    "demand_lag_1",
+    "demand_lag_2",
+    "demand_lag_3",
+    "demand_lag_6",
+    "demand_rolling_mean_3",
+    "demand_rolling_mean_6",
+    "demand_rolling_std_3",
+    "demand_rolling_std_6",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -87,22 +99,31 @@ def load_demand_data() -> pd.DataFrame:
 # Build continuous product-month demand
 # ---------------------------------------------------------------------------
 
-def build_continuous_demand(df: pd.DataFrame) -> pd.DataFrame:
+def build_continuous_demand(
+    df: pd.DataFrame,
+    active_products: set | None = None,
+) -> pd.DataFrame:
     """
     Create monthly observations between each product's first and last
-    observed month.
+    observed month (or the dataset's last month for active products).
 
     Missing months inside that active window are represented as zero demand.
     """
 
     continuous_frames = []
+    dataset_last_month = df["month"].max()
+    active_products = active_products or set()
 
     for product_id, group in df.groupby("productid", sort=True):
 
         group = group.sort_values("month").copy()
 
         first_month = group["month"].min()
-        last_month = group["month"].max()
+        last_month = (
+            dataset_last_month
+            if product_id in active_products
+            else group["month"].max()
+        )
 
         full_months = pd.date_range(
             start=first_month,
@@ -213,6 +234,35 @@ def add_forecasting_features(
         )
 
     # -------------------------------------------------------
+    # Windows that include the current month t
+    # (month t is fully known when forecasting t+1)
+    # -------------------------------------------------------
+
+    for window in [3, 6]:
+
+        df[f"demand_mean_{window}_incl"] = (
+            grouped_demand
+            .rolling(window=window)
+            .mean()
+            .reset_index(level=0, drop=True)
+        )
+
+    df["demand_expanding_mean"] = (
+        grouped_demand
+        .expanding()
+        .mean()
+        .reset_index(level=0, drop=True)
+    )
+
+    df["months_since_first_sale"] = (
+        df.groupby("productid").cumcount()
+    )
+
+    df["demand_trend_3"] = (
+        df["demand_mean_3_incl"] - df["demand_rolling_mean_6"]
+    )
+
+    # -------------------------------------------------------
     # Calendar features
     # -------------------------------------------------------
 
@@ -221,8 +271,6 @@ def add_forecasting_features(
     df["quarter"] = df["month"].dt.quarter
 
     # Cyclical month representation
-    import numpy as np
-
     df["month_sin"] = np.sin(
         2 * np.pi * df["month_number"] / 12
     )
@@ -232,6 +280,41 @@ def add_forecasting_features(
     )
 
     return df
+
+
+# ---------------------------------------------------------------------------
+# Product attributes
+# ---------------------------------------------------------------------------
+
+def add_product_features(
+    df: pd.DataFrame,
+    products: pd.DataFrame,
+) -> pd.DataFrame:
+    """Attach static product attributes (known in advance, no leakage)."""
+
+    attributes = products[
+        [
+            "productid",
+            "listprice",
+            "standardcost",
+            "daystomanufacture",
+            "category",
+        ]
+    ].copy()
+
+    attributes["log_listprice"] = np.log1p(attributes["listprice"])
+
+    attributes["category_code"] = (
+        attributes["category"]
+        .astype("category")
+        .cat.codes
+    )
+
+    return df.merge(
+        attributes.drop(columns=["listprice"]),
+        on="productid",
+        how="left",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -274,19 +357,8 @@ def prepare_modeling_dataset(
         - a known next-month target
     """
 
-    feature_columns = [
-        "demand_lag_1",
-        "demand_lag_2",
-        "demand_lag_3",
-        "demand_lag_6",
-        "demand_rolling_mean_3",
-        "demand_rolling_mean_6",
-        "demand_rolling_std_3",
-        "demand_rolling_std_6",
-    ]
-
     df = df.dropna(
-        subset=feature_columns + [
+        subset=FEATURE_COLUMNS + [
             "target_next_month_demand"
         ]
     ).copy()
@@ -313,8 +385,11 @@ def create_time_split(
 
     n_months = len(unique_months)
 
-    train_end_index = int(n_months * 0.70)
-    validation_end_index = int(n_months * 0.85)
+    train_end_index = int(n_months * FORECAST_TRAIN_FRACTION)
+    validation_end_index = int(
+        n_months
+        * (FORECAST_TRAIN_FRACTION + FORECAST_VALIDATION_FRACTION)
+    )
 
     train_end_month = unique_months[
         train_end_index - 1
@@ -448,9 +523,15 @@ def main() -> None:
         f"Original dataset: {df.shape}"
     )
 
+    products = pd.read_csv(PRODUCT_INPUT)
+
+    active_products = set(
+        products.loc[products["is_active"] == 1, "productid"]
+    )
+
     print("\nBuilding continuous product-month demand...")
 
-    df = build_continuous_demand(df)
+    df = build_continuous_demand(df, active_products)
 
     print(
         f"Continuous dataset: {df.shape}"
@@ -460,9 +541,19 @@ def main() -> None:
 
     df = add_forecasting_features(df)
 
+    df = add_product_features(df, products)
+
     print("\nCreating next-month target...")
 
     df = add_target(df)
+
+    # Rows for the latest month have no target yet: they are the input
+    # for the real next-month forecast.
+    latest_month = df["month"].max()
+
+    inference = df[
+        (df["month"] == latest_month)
+    ].dropna(subset=FEATURE_COLUMNS)
 
     print("\nPreparing modeling dataset...")
 
@@ -483,6 +574,10 @@ def main() -> None:
         test,
     )
 
+    df["split"] = "train"
+    df.loc[df.index.isin(validation.index), "split"] = "validation"
+    df.loc[df.index.isin(test.index), "split"] = "test"
+
     OUTPUT_DIR.mkdir(
         parents=True,
         exist_ok=True,
@@ -497,8 +592,18 @@ def main() -> None:
     print("DATASET CREATED")
     print("=" * 70)
 
-    print(f"\nSaved to:")
+    inference.to_csv(
+        INFERENCE_FILE,
+        index=False,
+    )
+
+    print("\nSaved to:")
     print(OUTPUT_FILE)
+    print(
+        f"{INFERENCE_FILE} "
+        f"({len(inference)} products, features as of "
+        f"{latest_month.date()})"
+    )
 
 
 if __name__ == "__main__":

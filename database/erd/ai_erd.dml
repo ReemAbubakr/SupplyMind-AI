@@ -1,0 +1,123 @@
+// SupplyMind-AI — AI results schema (dbdiagram.io)
+// Implemented in database/sql/ai_schema.sql and filled by scripts/load_ai_results.py
+
+Table ai.AIModel {
+  ModelID int [pk, increment]
+  Name varchar [not null]
+  Purpose varchar [not null]
+  Algorithm varchar [not null]
+  Version varchar [not null]
+  Status varchar [not null]
+  TrainingDate datetime
+  LastInference datetime
+  CreatedAt datetime
+  UpdatedAt datetime
+}
+
+Table ai.Prediction {
+  PredictionID int [pk, increment]
+  ModelID int [not null]
+  PredictionType varchar [not null]
+  ConfidenceScore decimal
+  GeneratedAt datetime
+  Status varchar
+}
+
+Table ai.ModelMetric {
+  MetricID int [pk, increment]
+  ModelID int [not null]
+  MetricName varchar [not null]
+  MetricValue decimal
+  EvaluationDate datetime
+  Dataset varchar
+  Notes varchar
+}
+
+Table ai.FeatureStore {
+  FeatureID int [pk, increment]
+  FeatureName varchar [not null]
+  Description varchar
+  SourceTable varchar [not null]
+  DataType varchar
+  RefreshFrequency varchar
+  IsActive boolean
+  CreatedAt datetime
+}
+
+Table ai.ModelFeature {
+  ModelID int
+  FeatureID int
+  Importance decimal
+  indexes {
+    (ModelID, FeatureID) [pk]
+  }
+}
+
+Table ai.DemandForecast {
+  ForecastID int [pk, increment]
+  PredictionID int [not null]
+  ProductID int [not null]
+  ForecastDate date
+  ForecastQuantity decimal
+  LowerBound decimal
+  UpperBound decimal
+  ActualQuantity decimal
+  CreatedAt datetime
+}
+
+Table ai.InventoryRecommendation {
+  RecommendationID int [pk, increment]
+  PredictionID int [not null]
+  ProductID int [not null]
+  CurrentStock int [not null]
+  ForecastDemand decimal [not null]
+  RecommendedOrder int [not null]
+  Priority varchar [not null]
+  Reason varchar
+  CreatedAt datetime
+}
+
+Table ai.CustomerSegment {
+  SegmentID int [pk, increment]
+  PredictionID int [not null]
+  CustomerID int [not null]
+  SegmentName varchar [not null]
+  ClusterNumber int
+  LifetimeValue decimal
+  PurchaseFrequency decimal
+  Recency int
+  ChurnRisk decimal
+  CreatedAt datetime
+}
+
+Table ai.ProductRecommendation {
+  RecommendationID int [pk, increment]
+  PredictionID int [not null]
+  ProductID int [not null]
+  RecommendedProductID int [not null]
+  RecommendationScore decimal
+  Reason varchar
+  CreatedAt datetime
+}
+
+Table ai.AIAlert {
+  AlertID int [pk, increment]
+  PredictionID int [not null]
+  AlertType varchar [not null]
+  Severity varchar [not null]
+  Title varchar [not null]
+  Description text
+  Status varchar
+  CreatedAt datetime
+  ResolvedAt datetime
+}
+
+Ref: ai.Prediction.ModelID > ai.AIModel.ModelID
+Ref: ai.ModelMetric.ModelID > ai.AIModel.ModelID
+Ref: ai.ModelFeature.ModelID > ai.AIModel.ModelID
+Ref: ai.ModelFeature.FeatureID > ai.FeatureStore.FeatureID
+Ref: ai.DemandForecast.PredictionID > ai.Prediction.PredictionID
+Ref: ai.InventoryRecommendation.PredictionID > ai.Prediction.PredictionID
+Ref: ai.CustomerSegment.PredictionID > ai.Prediction.PredictionID
+Ref: ai.ProductRecommendation.PredictionID > ai.Prediction.PredictionID
+Ref: ai.AIAlert.PredictionID > ai.Prediction.PredictionID

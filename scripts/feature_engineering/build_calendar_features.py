@@ -6,7 +6,7 @@ Generate reusable calendar features from the processed sales dataset.
 
 import pandas as pd
 
-from feature_utils import (
+from scripts.feature_engineering.feature_utils import (
     load_processed_data,
     save_feature_data,
     validate_columns,
@@ -27,7 +27,6 @@ def build_calendar_features():
     log("Loading processed sales data...")
     sales = load_processed_data("sales.csv")
     log(f"Sales dataset shape: {sales.shape}")
-    print(sales.head())
 
     validate_columns(
         sales,
@@ -36,8 +35,6 @@ def build_calendar_features():
 
     log("Converting orderdate to datetime...")
     sales["orderdate"] = pd.to_datetime(sales["orderdate"])
-    print(sales["orderdate"].head())
-    print(sales["orderdate"].isna().sum())  
 
     log("Generating calendar features...")
 
@@ -83,8 +80,6 @@ def build_calendar_features():
     )
 
     log("Removing duplicate dates...")
-    print(calendar_df.head())
-    print(calendar_df.shape)  
     calendar_df = calendar_df.drop_duplicates().sort_values("orderdate")
 
     log("Saving calendar feature dataset...")

@@ -1,0 +1,281 @@
+"""
+Phase 7 — Inventory Optimization
+
+Turn demand forecasts into stock decisions for every product.
+
+For each product (all quantities in units, time in months):
+
+    D      forecast demand next month (ML forecast; falls back to the
+           12-month average for products the model cannot forecast)
+    sigma  demand uncertainty: from the forecast's 80% interval when
+           available, otherwise the 12-month standard deviation
+    L      lead time = DaysToManufacture + procurement days, in months
+
+    Safety stock    SS  = z * sigma * sqrt(L)
+    Reorder point   ROP = D * L + SS
+    EOQ                 = sqrt(2 * annual demand * ordering cost / holding cost)
+
+Status rules (first match wins):
+    Component       not a finished good (FinishedGoodsFlag = 0): consumed via
+                    the bill of materials, not sold -> out of scope for
+                    sales-driven planning
+    Discontinued    SellEndDate set: never reorder; any stock is clearance
+    Stockout Risk   stock < SS                           -> order now, High
+    Reorder         stock <= ROP                         -> order, Medium/High
+    Dead Stock      stock > 0, no demand in 12 months    -> clear stock, Low/Medium
+    Overstock       cover > OVERSTOCK_MONTHS_OF_COVER    -> pause orders, Low
+    Inactive        no stock and no demand
+    Healthy         otherwise
+
+Outputs
+    outputs/inventory/inventory_recommendations.csv
+    outputs/inventory/alerts.csv
+    outputs/inventory/metrics.json
+    reports/inventory_results.md
+
+    python -m models.inventory
+"""
+
+import numpy as np
+import pandas as pd
+from scipy.stats import norm
+
+from config.config import (
+    FEATURE_DIR,
+    FORECAST_INTERVAL,
+    HOLDING_COST_RATE,
+    ORDERING_COST,
+    OUTPUT_DIR,
+    OVERSTOCK_MONTHS_OF_COVER,
+    SERVICE_LEVEL_Z,
+)
+from models.utils import df_to_markdown, save_metrics, save_output, write_report
+
+INVENTORY_DATASET = FEATURE_DIR / "inventory" / "inventory_dataset.csv"
+FORECAST_PATH = OUTPUT_DIR / "forecasting" / "demand_forecast.csv"
+
+DAYS_PER_MONTH = 30.4
+
+
+def load_inputs() -> pd.DataFrame:
+    df = pd.read_csv(INVENTORY_DATASET)
+    if FORECAST_PATH.exists():
+        forecast = pd.read_csv(FORECAST_PATH)[["productid", "forecast_quantity", "lower_bound", "upper_bound"]]
+        df = df.merge(forecast, on="productid", how="left")
+    else:
+        print("No demand forecast found — using historical averages only.")
+        df[["forecast_quantity", "lower_bound", "upper_bound"]] = np.nan
+    return df
+
+
+def interval_sigma(lower: pd.Series, upper: pd.Series) -> pd.Series:
+    """Std dev implied by a central prediction interval (normal approximation)."""
+    low_q, high_q = FORECAST_INTERVAL
+    z_width = norm.ppf(high_q) - norm.ppf(low_q)
+    return (upper - lower) / z_width
+
+
+def optimise(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+
+    has_forecast = df["forecast_quantity"].notna()
+    df["demand_source"] = np.where(has_forecast, "ML forecast", "12-month average")
+    df["forecast_demand"] = df["forecast_quantity"].fillna(df["avg_monthly_demand"])
+
+    df["demand_sigma"] = np.where(
+        has_forecast,
+        interval_sigma(df["lower_bound"], df["upper_bound"]),
+        df["std_monthly_demand"],
+    )
+    df["demand_sigma"] = df["demand_sigma"].fillna(0)
+
+    lead_months = df["lead_time_days"] / DAYS_PER_MONTH
+    df["safety_stock"] = np.ceil(SERVICE_LEVEL_Z * df["demand_sigma"] * np.sqrt(lead_months))
+    df["reorder_point"] = np.ceil(df["forecast_demand"] * lead_months + df["safety_stock"])
+
+    annual_demand = df["forecast_demand"] * 12
+    holding_cost = HOLDING_COST_RATE * df["standardcost"]
+    eoq = np.sqrt(2 * annual_demand * ORDERING_COST / holding_cost.where(holding_cost > 0))
+    # Zero-cost items: fall back to one month of demand
+    df["eoq"] = np.ceil(eoq.fillna(df["forecast_demand"])).clip(lower=0)
+
+    df["months_of_cover"] = np.where(
+        df["forecast_demand"] > 0, df["current_stock"] / df["forecast_demand"], np.inf
+    )
+
+    stock = df["current_stock"]
+    demand = df["forecast_demand"]
+    no_demand = (df["months_with_demand"] == 0) & (demand <= 0)
+
+    component = df["finishedgoodsflag"] == 0
+    discontinued = df["is_active"] == 0
+
+    conditions = [
+        component,
+        discontinued & (stock > 0),
+        discontinued,
+        (demand > 0) & (stock < df["safety_stock"]),
+        (demand > 0) & (stock <= df["reorder_point"]),
+        no_demand & (stock > 0),
+        (demand > 0) & (df["months_of_cover"] > OVERSTOCK_MONTHS_OF_COVER),
+        no_demand & (stock == 0),
+    ]
+    statuses = ["Component", "Discontinued", "Inactive", "Stockout Risk", "Reorder",
+                "Dead Stock", "Overstock", "Inactive"]
+    df["status"] = np.select(conditions, statuses, default="Healthy")
+
+    needs_order = df["status"].isin(["Stockout Risk", "Reorder"])
+    df["recommended_order"] = np.where(
+        needs_order, np.ceil(np.maximum(df["reorder_point"] + df["eoq"] - stock, 0)), 0
+    ).astype(int)
+
+    target_max = df["reorder_point"] + df["eoq"]
+    df["excess_units"] = np.select(
+        [df["status"] == "Discontinued", df["status"].isin(["Overstock", "Dead Stock"])],
+        [stock, np.maximum(stock - target_max, 0)],
+        default=0,
+    )
+    df["excess_value"] = df["excess_units"] * df["standardcost"]
+    df["order_value"] = df["recommended_order"] * df["standardcost"]
+
+    lead_cover = df["months_of_cover"] < lead_months
+    df["priority"] = np.select(
+        [
+            df["status"] == "Stockout Risk",
+            (df["status"] == "Reorder") & lead_cover,
+            df["status"] == "Reorder",
+            df["status"].isin(["Dead Stock", "Discontinued"]) & (df["excess_value"] > 10_000),
+        ],
+        ["High", "High", "Medium", "Medium"],
+        default="Low",
+    )
+
+    df["reason"] = df.apply(reason_text, axis=1)
+    df["agrees_with_aw_reorder_point"] = (
+        (stock <= df["reorderpoint"]) == needs_order
+    ).astype(int)
+    return df
+
+
+def reason_text(row) -> str:
+    demand = f"{row['forecast_demand']:.0f}/month ({row['demand_source']})"
+    if row["status"] == "Stockout Risk":
+        return (f"Stock {row['current_stock']:.0f} is below safety stock {row['safety_stock']:.0f}; "
+                f"expected demand {demand}, lead time {row['lead_time_days']:.0f} days.")
+    if row["status"] == "Reorder":
+        return (f"Stock {row['current_stock']:.0f} at/below reorder point {row['reorder_point']:.0f}; "
+                f"order {row['recommended_order']} units (EOQ {row['eoq']:.0f}).")
+    if row["status"] == "Overstock":
+        return (f"{row['months_of_cover']:.1f} months of cover at {demand}; "
+                f"{row['excess_units']:.0f} units above target.")
+    if row["status"] == "Dead Stock":
+        return f"No sales in 12 months; {row['current_stock']:.0f} units (${row['current_stock'] * row['standardcost']:,.0f}) held."
+    if row["status"] == "Inactive":
+        return "No stock and no recent demand."
+    if row["status"] == "Component":
+        return "Manufacturing component: demand comes from the bill of materials, not sales orders."
+    if row["status"] == "Discontinued":
+        return (f"Discontinued product still holding {row['current_stock']:.0f} units "
+                f"(${row['current_stock'] * row['standardcost']:,.0f}); do not reorder, clear stock.")
+    return f"Stock {row['current_stock']:.0f} covers {row['months_of_cover']:.1f} months at {demand}."
+
+
+def build_alerts(df: pd.DataFrame) -> pd.DataFrame:
+    """Alerts in the shape of the ai.AIAlert table."""
+    severity = {"Stockout Risk": "Critical", "Reorder": "Warning", "Dead Stock": "Info",
+                "Overstock": "Info", "Discontinued": "Info"}
+    alerts = df[df["status"].isin(severity)].copy()
+    alerts["alert_type"] = alerts["status"]
+    alerts["severity"] = alerts["status"].map(severity)
+    alerts.loc[(alerts["status"] == "Reorder") & (alerts["priority"] == "High"), "severity"] = "Critical"
+    alerts["title"] = alerts["status"] + ": " + alerts["name"]
+    alerts["description"] = alerts["reason"]
+    order = {"Critical": 0, "Warning": 1, "Info": 2}
+    alerts = alerts.sort_values(["severity", "order_value", "excess_value"],
+                                key=lambda s: s.map(order) if s.name == "severity" else -s)
+    return alerts[["productid", "alert_type", "severity", "title", "description", "recommended_order", "order_value", "excess_value"]]
+
+
+def main():
+    print("=" * 70)
+    print("SUPPLYMIND-AI — INVENTORY OPTIMIZATION")
+    print("=" * 70)
+
+    df = optimise(load_inputs())
+
+    columns = [
+        "productid", "name", "category", "abc_class", "current_stock", "forecast_demand", "demand_source",
+        "demand_sigma", "lead_time_days", "safety_stock", "reorder_point", "eoq", "months_of_cover",
+        "status", "priority", "recommended_order", "order_value", "excess_units", "excess_value",
+        "reorderpoint", "safetystocklevel", "agrees_with_aw_reorder_point", "standardcost", "reason",
+    ]
+    out = df[columns].rename(columns={"reorderpoint": "aw_reorder_point", "safetystocklevel": "aw_safety_stock"})
+    out = out.replace([np.inf], np.nan).round(2)
+    save_output(out, "inventory", "inventory_recommendations.csv")
+
+    alerts = build_alerts(df)
+    save_output(alerts, "inventory", "alerts.csv")
+
+    summary = df.groupby("status").agg(
+        products=("productid", "count"),
+        stock_units=("current_stock", "sum"),
+        order_units=("recommended_order", "sum"),
+        order_value=("order_value", "sum"),
+        excess_value=("excess_value", "sum"),
+    ).reset_index().sort_values("products", ascending=False)
+
+    active = df[~df["status"].isin(["Inactive", "Component", "Discontinued"])]
+    metrics = {
+        "products_evaluated": int(len(active)),
+        "components_excluded": int((df["status"] == "Component").sum()),
+        "status_counts": df["status"].value_counts().to_dict(),
+        "high_priority": int((df["priority"] == "High").sum()),
+        "total_order_value": float(df["order_value"].sum()),
+        "total_excess_value": float(df["excess_value"].sum()),
+        "stock_value": float((df["current_stock"] * df["standardcost"]).sum()),
+        "agreement_with_aw_reorder_points": float(active["agrees_with_aw_reorder_point"].mean()),
+        "service_level_z": SERVICE_LEVEL_Z,
+    }
+    save_metrics("inventory", metrics)
+
+    top_orders = out[out["recommended_order"] > 0].sort_values(["priority", "order_value"], ascending=[True, False]).head(10)
+    top_excess = out[out["excess_value"] > 0].sort_values("excess_value", ascending=False).head(10)
+
+    write_report("inventory_results.md", [
+        "# Inventory Optimization Results",
+        "",
+        f"Service level z = {SERVICE_LEVEL_Z} (~95%), ordering cost ${ORDERING_COST:.0f}, "
+        f"holding cost {HOLDING_COST_RATE:.0%} of unit cost per year.",
+        "",
+        f"- Finished goods evaluated: **{metrics['products_evaluated']}** "
+        f"({metrics['components_excluded']} manufacturing components excluded, plus discontinued/inactive items)",
+        f"- High-priority actions: **{metrics['high_priority']}**",
+        f"- Recommended purchase/production value: **${metrics['total_order_value']:,.0f}**",
+        f"- Excess stock value (overstock + dead + discontinued stock): **${metrics['total_excess_value']:,.0f}** "
+        f"of ${metrics['stock_value']:,.0f} total stock value",
+        f"- Agreement with AdventureWorks' own reorder decision (order / don't order) on "
+        f"active finished goods: {metrics['agreement_with_aw_reorder_points']:.0%}",
+        "",
+        "## Status summary",
+        "",
+        df_to_markdown(summary, floatfmt=",.0f"),
+        "",
+        "## Top orders",
+        "",
+        df_to_markdown(top_orders[["productid", "name", "status", "priority", "current_stock",
+                                   "forecast_demand", "reorder_point", "recommended_order", "order_value"]], floatfmt=",.0f"),
+        "",
+        "## Largest excess stock",
+        "",
+        df_to_markdown(top_excess[["productid", "name", "status", "current_stock", "forecast_demand",
+                                   "excess_units", "excess_value"]], floatfmt=",.0f"),
+        "",
+        "> Note: AdventureWorks' ProductInventory is a static snapshot that is not updated by the",
+        "> sales history, so absolute stock levels are illustrative. The logic is what carries over to real data.",
+    ])
+    print(df["status"].value_counts().to_string())
+    return metrics
+
+
+if __name__ == "__main__":
+    main()

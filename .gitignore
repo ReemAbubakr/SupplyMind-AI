@@ -1,41 +1,36 @@
 # Python
-
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
 
 # Virtual Environment
-
 venv/
+.venv/
 .env
+config/.env
 
 # VS Code
-
 .vscode/
 
 # Jupyter
-
 .ipynb_checkpoints/
 
-# Data
+# Data (regenerate with: python run_pipeline.py)
+database/data/
 
-database/data/raw/
-database/data/processed/
-database/data/features/
+# Trained models
+artifacts/
 
 # Refact / Buddy
-
 .refact/
 
 # Logs
-
 *.log
 
 # macOS
-
 .DS_Store
 
 # Windows
-
 Thumbs.db

@@ -264,3 +264,36 @@ AdventureWorks PostgreSQL
             ▼
        AI Models
 ```
+
+---
+
+# Extended Columns (November 2026)
+
+The extracts were widened so the models have what they need. Column names are lower-case in the CSVs.
+
+| Dataset | Added columns | Source | Used by |
+|---|---|---|---|
+| Products | `safetystocklevel`, `reorderpoint`, `daystomanufacture`, `makeflag`, `finishedgoodsflag`, `productline`, `class`, `style`, `subcategory`, `category`, `sellstartdate`, `sellenddate`, `discontinueddate` | Product + ProductSubcategory + ProductCategory | inventory, forecasting, ABC |
+| Products (derived) | `is_active` = no SellEndDate | process_data | inventory, forecasting |
+| Inventory | `location_name`, `shelf`, `bin` | ProductInventory + Location | inventory |
+| Customers | `storeid`; derived `customer_type` (Store / Individual) | Customer | segmentation |
+| Sales | `salesorderdetailid` (primary key), `territoryid`, `onlineorderflag`, `unitpricediscount`, `linetotal`, `subtotal` | SalesOrderHeader + SalesOrderDetail | all |
+| Territories | `"group"` renamed `region_group` | SalesTerritory | dashboard |
+
+---
+
+# Output Datasets
+
+| File (`database/data/outputs/`) | Grain | Key columns |
+|---|---|---|
+| `forecasting/demand_forecast.csv` | product | `forecast_month`, `forecast_quantity`, `lower_bound`, `upper_bound`, `confidence_score` |
+| `forecasting/test_predictions.csv` | product × month | `actual`, `prediction_model`, `prediction_naive` |
+| `forecasting/model_comparison.csv` | model × split | `MAE`, `RMSE`, `R2`, `WAPE` |
+| `inventory/inventory_recommendations.csv` | product | `status`, `priority`, `safety_stock`, `reorder_point`, `eoq`, `recommended_order`, `excess_value`, `reason` |
+| `inventory/alerts.csv` | alert | `alert_type`, `severity`, `title`, `description` |
+| `segmentation/customer_segments.csv` | customer | `segment`, `lifetime_value`, `frequency`, `recency_days`, `churn_risk` |
+| `segmentation/segment_profiles.csv` | segment | size, medians, revenue share, recommended action |
+| `recommendation/product_recommendations.csv` | product × rank | `recommended_productid`, `orders_together`, `confidence`, `lift`, `reason` |
+| `recommendation/customer_recommendations.csv` | customer × rank | `recommended_productid` |
+
+The same results are loaded into the `ai` schema; see `database/erd/ai_erd.dml`.
