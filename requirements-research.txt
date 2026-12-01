@@ -1,0 +1,11 @@
+# Extra packages for the forecasting research lab (experiments/).
+# The production pipeline and dashboard only need requirements.txt.
+-r requirements.txt
+lightgbm>=4.3
+statsmodels>=0.14
+optuna>=3.6
+threadpoolctl>=3.0
+
+# Stage 4: zero-shot time-series foundation models (CPU is enough; ~1 GB of weights on first use)
+chronos-forecasting==2.3.2
+timesfm[torch]==3.0.2

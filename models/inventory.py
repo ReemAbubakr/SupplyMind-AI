@@ -9,9 +9,11 @@ For each product (all quantities in units, time in months):
            12-month average for products the model cannot forecast)
     sigma  demand uncertainty: from the forecast's 80% interval when
            available, otherwise the 12-month standard deviation
-    L      lead time = DaysToManufacture + procurement days, in months
+    L      lead time in months: observed work-order duration (manufactured) or vendor
+           lead time (purchased); DaysToManufacture + procurement days if not observed
+    sigma_L lead-time standard deviation (work-order p90 - p50 spread)
 
-    Safety stock    SS  = z * sigma * sqrt(L)
+    Safety stock    SS  = z * sqrt(L * sigma^2 + D^2 * sigma_L^2)
     Reorder point   ROP = D * L + SS
     EOQ                 = sqrt(2 * annual demand * ordering cost / holding cost)
 
@@ -116,7 +118,11 @@ def optimise(df: pd.DataFrame) -> pd.DataFrame:
     df["demand_sigma"] = df["demand_sigma"].fillna(0)
 
     lead_months = df["lead_time_days"] / DAYS_PER_MONTH
-    df["safety_stock"] = np.ceil(SERVICE_LEVEL_Z * df["demand_sigma"] * np.sqrt(lead_months))
+    # Demand and lead-time uncertainty: z * sqrt(L * sigma_D^2 + D^2 * sigma_L^2).
+    # With sigma_L = 0 (purchased items, or no lead-time data) this is z * sigma_D * sqrt(L).
+    lead_sigma = df.get("lead_time_std_days", pd.Series(0.0, index=df.index)).fillna(0) / DAYS_PER_MONTH
+    df["safety_stock"] = np.ceil(SERVICE_LEVEL_Z * np.sqrt(
+        lead_months * df["demand_sigma"] ** 2 + (df["forecast_quantity"].fillna(df["avg_monthly_demand"]) * lead_sigma) ** 2))
     df["reorder_point"] = np.ceil(df["forecast_demand"] * lead_months + df["safety_stock"])
 
     annual_demand = df["forecast_demand"] * 12
@@ -231,7 +237,7 @@ def main():
 
     columns = [
         "productid", "name", "category", "abc_class", "current_stock", "forecast_demand", "demand_source",
-        "demand_sigma", "lead_time_days", "safety_stock", "reorder_point", "eoq", "months_of_cover",
+        "demand_sigma", "lead_time_days", "lead_time_std_days", "lead_time_source", "safety_stock", "reorder_point", "eoq", "months_of_cover",
         "status", "priority", "recommended_order", "order_value", "excess_units", "excess_value",
         "reorderpoint", "safetystocklevel", "agrees_with_aw_reorder_point", "standardcost", "reason",
     ]

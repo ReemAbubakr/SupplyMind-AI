@@ -24,7 +24,7 @@
 - Safety stock, reorder point, EOQ, status & priority, alerts
 
 ## Phase 8 — Customer segmentation ✅
-- K-Means (+ hierarchical comparison), named segments, learned churn model (AUC 0.79)
+- K-Means (+ hierarchical comparison), named segments, churn model (AUC 0.764 after the v2 audit)
 
 ## Phase 9 — Product recommendation ✅
 - Association rules, item-item CF, validated hybrid with recent / customer-type popularity and "buy again"
@@ -37,10 +37,14 @@
 
 ---
 
+## Phase 11 — Audit and v2 ✅
+- Database analysis, model audit, forecasting research lab (baselines, LightGBM, Optuna, Chronos, TimesFM)
+- Forecasting v2, observed lead times, churn and segmentation checks, model registry, FastAPI service
+
 ## Next ideas ⬜
-- FastAPI backend serving forecasts and recommendations
 - Docker Compose (PostgreSQL + pipeline + dashboard)
 - Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand
-- Use real supplier lead times (`purchasing.productvendor.averageleadtime`) instead of a fixed 14 days
 - Cloud deployment (Streamlit Community Cloud / Azure / AWS)
+- Rolling interval calibration (current 80% intervals cover 94%)
+- Shrink forecasts for near-dead products; re-test Chronos-2 with covariates

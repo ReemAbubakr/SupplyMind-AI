@@ -184,7 +184,9 @@ def page_forecast():
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Selected model", m["selected_model"])
-    c2.metric("Test WAPE", f"{m['test']['WAPE']:.1%}", f"{-m['wape_improvement_vs_naive']:.1%} vs naive",
+    vs_key, vs_label = (("wape_improvement_vs_best_baseline", f"vs {m['best_baseline']}") if "best_baseline" in m
+                        else ("wape_improvement_vs_naive", "vs naive"))
+    c2.metric("Test WAPE", f"{m['test']['WAPE']:.1%}", f"{-m[vs_key]:.1%} {vs_label}",
               delta_color="inverse")
     c3.metric("Test MAE (units/product)", f"{m['test']['MAE']:.1f}")
     c4.metric("80% interval coverage", f"{m['interval_coverage_test']:.0%}")
@@ -194,7 +196,7 @@ def page_forecast():
         test_scores = comparison[comparison["split"] == "test"].sort_values("WAPE", ascending=False)
         fig = px.bar(test_scores, x="WAPE", y="model", color="type", orientation="h",
                      title="Test error by model (lower is better)", text_auto=".1%",
-                     color_discrete_map={"ml": SERIES[0], "baseline": NEUTRAL},
+                     color_discrete_map={"ml": SERIES[0], "legacy": SERIES[1], "baseline": NEUTRAL},
                      labels={"model": "", "type": "Model type"})
         fig.update_xaxes(tickformat=".0%")
         show(style_bars(fig))
@@ -211,7 +213,10 @@ def page_forecast():
         show(style_lines(fig))
 
     st.subheader(f"Product forecast for {m['forecast_month'][:7]}")
-    history = csv(FEATURE_DIR / "demand" / "monthly_product_demand.csv", ("month",))
+    # the exact monthly history the model used (reseller batches in the month they close)
+    history_path = OUTPUT_DIR / "forecasting" / "demand_history.csv"
+    history = csv(history_path if history_path.exists() else FEATURE_DIR / "demand" / "monthly_product_demand.csv",
+                  ("month",))
     forecast["name"] = forecast["productid"].map(names)
     ranked = forecast.sort_values("forecast_quantity", ascending=False)
     choice = st.selectbox("Product", ranked["productid"], format_func=lambda p: f"{names.get(p, p)} ({p})")

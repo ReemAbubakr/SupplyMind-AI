@@ -23,7 +23,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Check every module compiles
-        run: python -m compileall -q config database scripts models dashboard run_pipeline.py
+        run: python -m compileall -q config database scripts models dashboard api experiments run_pipeline.py
 
       - name: Run tests
         run: pytest

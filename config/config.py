@@ -94,3 +94,16 @@ MIN_PAIR_ORDERS = 10                  # min orders containing a product pair
 TOP_N_RECOMMENDATIONS = 5
 POPULARITY_HALF_LIFE_DAYS = 30        # Hybrid popularity counts recent orders more; None = all-time
 REBUY_FOR_STORES = True               # resellers re-order: put their past products first ("Buy again")
+
+# ==========================================================
+# Demand forecasting v2 (models/forecasting.py; research in experiments/)
+# ==========================================================
+
+# Reseller orders dated the 1st belong to the replenishment cycle of the previous month
+# (docs/Database_Analysis.md section 4). False = calendar month of the order date.
+DEMAND_REBUCKET_RESELLER_DAY1 = True
+FORECAST_VALIDATION_ORIGINS = 6       # rolling origins used for every choice (model, intervals)
+FORECAST_TEST_ORIGINS = 6             # last origins: final scores only
+# LightGBM settings, tuned with Optuna on the 6 origins before validation (experiments/run_stage3c.py)
+FORECAST_LGB_PARAMS = dict(n_estimators=450, learning_rate=0.0387, num_leaves=12, min_child_samples=18,
+                           colsample_bytree=0.74, reg_lambda=0.065)

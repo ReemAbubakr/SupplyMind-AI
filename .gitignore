@@ -34,3 +34,8 @@ artifacts/
 
 # Windows
 Thumbs.db
+
+# Experiment by-products (regenerate with python -m experiments.run_stage*)
+experiments/results/predictions/
+experiments/results/foundation_cache/
+experiments/results/stage4_log.txt

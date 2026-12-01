@@ -141,3 +141,67 @@ def test_churn_risk_is_bounded():
     risk = churn_risk(customers)
     assert risk.between(0, 1).all()
     assert risk.iloc[2] == 1
+
+
+def _ranked_rows(inverted: bool):
+    """Customers whose recency-rule score predicts churn backwards when `inverted`."""
+    rng = np.random.default_rng(1)
+    rows = []
+    for c in range(300):
+        recent = c % 2 == 0
+        day = int(rng.integers(140, 180)) if recent else int(rng.integers(0, 40))
+        rows.append((c, pd.Timestamp("2024-01-01") + pd.Timedelta(days=day), "Individual"))
+        returns = (not recent) if inverted else recent
+        if returns:
+            rows.append((c, pd.Timestamp("2024-07-15"), "Individual"))
+    return churn_snapshot(_orders(rows), pd.Timestamp("2024-06-30"), horizon=60)
+
+
+def test_rule_estimator_learns_the_rules_direction():
+    snap = _ranked_rows(inverted=True)               # recent buyers churn more: the raw rule ranks backwards
+    raw = churn_risk(snap)
+    learned = ChurnModel("rule").fit(snap).predict(snap)
+    from sklearn.metrics import roc_auc_score
+    assert roc_auc_score(snap["churned"], raw) < 0.5
+    assert roc_auc_score(snap["churned"], learned) > 0.9
+    assert learned.between(0, 1).all()
+
+
+def test_estimator_can_differ_by_customer_type():
+    model = ChurnModel({"Individual": "rule", "Store": "gbm"})
+    assert model._name("Individual") == "rule" and model._name("Store") == "gbm"
+    assert ChurnModel("gbm")._name("Individual") == "gbm"
+
+
+def test_churn_data_moves_day1_reseller_orders_and_cuts_incomplete_months():
+    from models.segmentation import churn_data
+    rows = []
+    for m in pd.date_range("2023-01-01", "2023-12-01", freq="MS"):
+        for i in range(30):
+            rows.append(dict(salesorderid=len(rows), customerid=i, orderdate=m + pd.Timedelta(days=5),
+                             onlineorderflag=1, productid=1, orderqty=1, revenue=1.0, category="A",
+                             customer_type="Individual"))
+        date = m + pd.offsets.MonthEnd(0)
+        if m == pd.Timestamp("2023-05-01"):
+            date = pd.Timestamp("2023-06-01")                 # May batch keyed on 1 June
+        if m != pd.Timestamp("2023-12-01"):                  # December reseller batch missing (truncated data)
+            rows.append(dict(salesorderid=len(rows), customerid=500, orderdate=date, onlineorderflag=0,
+                             productid=1, orderqty=30, revenue=30.0, category="A", customer_type="Store"))
+    sales, end = churn_data(pd.DataFrame(rows))
+    assert end == pd.Timestamp("2023-11-30")
+    assert pd.Timestamp("2023-05-31") in set(sales.loc[sales["customerid"] == 500, "orderdate"])
+    assert sales["orderdate"].max() <= end
+
+
+def test_model_registry_keeps_every_version(tmp_path, monkeypatch):
+    import json
+    from models import utils
+    monkeypatch.setattr(utils, "ARTIFACT_DIR", tmp_path)
+    monkeypatch.setattr(utils, "REGISTRY_DIR", tmp_path / "registry")
+    utils.save_model({"weights": 1}, "demo", {"score": 0.5})
+    utils.save_model({"weights": 2}, "demo", {"score": 0.4, "model_version": 99})   # metadata cannot hijack it
+    index = json.loads((tmp_path / "registry" / "demo" / "versions.json").read_text())
+    assert [v["model_version"] for v in index] == [1, 2]
+    assert utils.load_model("demo") == {"weights": 2}               # current = newest
+    assert utils.load_model("demo", version=1) == {"weights": 1}
+    assert utils.model_metadata("demo")["model_version"] == 2

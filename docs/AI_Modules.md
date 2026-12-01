@@ -1,8 +1,9 @@
 # AI Modules
 
-Results below are from the AdventureWorks OLTP sample (newer release, orders May 2022 – June 2025).
-Your numbers will differ slightly on the classic 2011–2014 release; re-run `python run_pipeline.py`
-and read `reports/*.md` for the current values.
+Results from the classic AdventureWorks database (orders 2011-05-31 → 2014-06-30), produced by
+`python run_pipeline.py`. The current values are always in `reports/*.md` and
+`database/data/outputs/*/metrics.json`. How each choice was made:
+[Experiment_Report.md](Experiment_Report.md).
 
 ---
 
@@ -12,56 +13,37 @@ and read `reports/*.md` for the current values.
 
 | | |
 |---|---|
-| Grain | product × month, target = next month's units |
-| Evaluation | walk-forward: before each validation/test month the model is retrained on all earlier months |
-| Selection | lowest **validation** WAPE; test is used once for the final score |
-| Baselines | Naive (this month), Lag-2, Moving Average 3 / 6 (`scripts/forecasting/evaluate_baselines.py`) |
-| Candidates | HGB-Poisson, HGB-Poisson on a scale-free target, Random Forest (scale-free), Ensemble |
-| Intervals | 80% split-conformal: ratio of actual/forecast on validation scales each forecast, calibrated separately per recent-volume group |
-| Recency weighting | training rows weighted 0.5^(age / 12 months), so the model adapts faster after a shift |
+| Grain | product × month, next month's units; one global model across products |
+| Demand month | reseller batches dated the 1st count in the month they close (`DEMAND_REBUCKET_RESELLER_DAY1`); a month is complete only if both channels are complete |
+| Rows | every product from its first sale (new products included) until its SellEndDate, zero months included |
+| Model | **reseller units:** LightGBM (Poisson, recency-weighted, Optuna-tuned) on own, lifecycle, product, channel and reseller-cycle features · **online units:** last month's online units |
+| Protocol | rolling origins, retrained each month; 6 validation origins choose everything, 6 test origins only report |
+| Compared with | Naive, Seasonal-3, MA-3, MA-6 and the two v1 production models, on the same rows |
+| Intervals | 80% split-conformal (multiplicative), calibrated on validation per recent-volume group |
+| Code | `scripts/forecasting/demand_panel.py`, `demand_features.py`, `models/demand_models.py`, `models/backtesting.py` |
 
-**Results (test, Dec 2024 – Apr 2025 targets):**
+**Results (test origins 2013-10 → 2014-03, 1,175 product-months):**
 
-| Model | WAPE | MAE |
-|---|---|---|
-| **Ensemble (selected), recency-weighted** | **17.1%** | **11.4** |
-| Ensemble, unweighted (previous version) | 17.7% | 11.8 |
-| Naive | 20.6% | 13.7 |
-| Moving Average 3 | 22.5% | 15.0 |
-| Lag-2 (the old "naive") | 29.4% | 19.7 |
+| Model | Test WAPE | Test MAE |
+|---|---:|---:|
+| **LightGBM reseller + naive online** | **0.178** | **11.3** |
+| v1 HGB-Poisson-Scaled (previous production model) | 0.202 | 12.8 |
+| Naive (best baseline) | 0.256 | 16.3 |
+| Moving Average 3 | 0.257 | 16.3 |
 
-The ensemble cuts the error by **16.7% vs Naive**; the 80% interval covers 87% of test actuals.
-WAPE = Σ|actual − forecast| / Σ actual (safe with the many zero-demand months).
+30.6% lower error than Naive (95% CI of the WAPE difference [−0.101, −0.061]) and better than v1
+([−0.038, −0.013]). Bias −1.5%. The interval covers 93.7% of test actuals (target 80%): too wide,
+because it is calibrated on the volatile launch period.
 
-**How the recency weighting was chosen:** half-lives of 3, 6 and 12 months were compared on two
-windows before the test period (the last 4 training months and the validation months). 12 months
-was the only setting that improved every candidate model on both windows; the test set was then
-checked once. Extra features (product-model, subcategory, company-wide and reseller/online demand)
-were also tried and **not** adopted: they helped one window and hurt the other.
+The most important features are the product's reseller units this month, the number of resellers buying
+it, and the reseller-cycle mean (units bought by the cohorts due next month).
 
-**Error analysis (test months):** the model beats naive on every volume tier and product age except
-**high-volume Accessories** (13.6% vs naive 12.0% WAPE), steady online sellers where "next month = this
-month" is very strong. Blending with naive, correcting bias and a faster-moving level were tested on the
-dev and validation windows: each helped one window and hurt the other (naive wins during demand shocks,
-the model wins in calm periods), so none was adopted. The `monitoring` stage instead warns when the model
-starts losing to naive.
+**Tested and not adopted:** zero-shot Chronos-Bolt, Chronos-2 and TimesFM 2.5 (no better than Naive),
+Croston/SBA/TSB, hierarchy and company-level features, averaging ensembles. Moirai could not be installed
+on Python 3.14. The previous model stays in `models/forecasting_legacy.py` and in every comparison.
 
-**Interval calibration:** one global ratio left the intervals lopsided (actual demand fell below the lower
-bound 0-4% of the time, above the upper bound 13.5%) and protected small products less than large ones.
-Factors are now calibrated per recent-volume group, using as many groups (up to 4) as keep at least 100
-validation rows each (2 on AdventureWorks; finer automatically as data grows). Small products get
-×0.20-×1.46, large ones ×0.47-×1.26.
-
-**Limitation:** during an abrupt shift (June 2024, when online orders quadrupled) the simple Naive
-forecast beat every model for a few months, because models learn from history. Retraining
-monthly with recency weighting shortens that lag but cannot remove it.
-
-**Why the scale-free target:** in mid-2024 AdventureWorks launched many products and online volume
-jumped. A model trained on absolute units from the older period under-reacts; predicting demand
-*relative to each product's recent level* generalises across the shift.
-
-**Output:** `outputs/forecasting/demand_forecast.csv`: forecast, lower/upper bound and a confidence
-score (1 / (1 + 6-month coefficient of variation)) per product.
+**Output:** `outputs/forecasting/demand_forecast.csv` (forecast with reseller and online parts, interval,
+confidence score), `test_predictions.csv`, `segment_errors.csv`, `model_comparison.csv`, `demand_history.csv`.
 
 ---
 
@@ -72,124 +54,103 @@ score (1 / (1 + 6-month coefficient of variation)) per product.
 | Quantity | Formula |
 |---|---|
 | Demand D | ML forecast (fallback: 12-month average) |
-| Uncertainty σ | from the forecast interval (fallback: 12-month std) |
-| Lead time L | DaysToManufacture + 14 procurement days |
-| Safety stock | z · σ · √L, z = 1.65 (~95% service level) |
+| Demand uncertainty σ | from the forecast's 80% interval (fallback: 12-month std) |
+| Lead time L | **observed:** median work-order duration (manufactured) or median vendor lead time (purchased), from `database/sql/extract_lead_times.sql`; fallback DaysToManufacture + 14 days |
+| Lead-time uncertainty σ_L | work-order p90 − p50 spread / 1.28 (purchased: 0, not recorded) |
+| Safety stock | z · √(L · σ² + D² · σ_L²), z = 1.65 (~95% service level) |
 | Reorder point | D · L + safety stock |
 | EOQ | √(2 · annual demand · ordering cost / holding cost) |
 
-Statuses: **Component** (not a finished good, demand comes from the bill of materials) ·
-**Discontinued** (never reorder, clear stock) · **Stockout Risk** · **Reorder** · **Dead Stock** ·
-**Overstock** (> 6 months of cover) · **Healthy** · **Inactive**.
+Statuses: Component · Discontinued · Stockout Risk · Reorder · Dead Stock · Overstock (> 6 months of
+cover) · Healthy · Inactive.
 
-**Results:** 186 active finished goods evaluated; 50 stock-out risks (52 high-priority actions); $0.87M of recommended
-orders; $12.0M of excess stock (mostly $8.4M in discontinued products). The order / don't-order decision
-agrees with AdventureWorks' own `ReorderPoint` **92%** of the time.
+**Results:** backtested service level **98.4%** (target 95.1%; v1: 82.7%), 61 high-priority actions,
+$0.70M of recommended orders, 89% agreement with AdventureWorks' own reorder points. Lead times for all
+488 products come from data (median 17 days purchased, 12 days manufactured; 42% of work orders finish
+late).
 
-**Does the policy deliver its 95% service level?** Backtested on the 971 held-out product-months:
-forecast + safety buffer covered actual demand **95.6%** of the time (target 95.1%). With per-group
-intervals the result is the same overall but more even (smaller products 92.6% → 93.8%, larger
-98.6% → 97.3%) with **15% fewer buffer units**; today's recommended safety stock value fell 7.7%.
-An alternative that takes the buffer straight from the empirical 95th percentile of errors was tested
-and not adopted (95.9% with more stock). The backtest runs on every pipeline run.
-
-> AdventureWorks' `ProductInventory` is a static snapshot not driven by the sales history, so absolute
-> stock levels are illustrative; the policy logic transfers to real data.
+> `ProductInventory` is a static snapshot that cannot be reconciled with the transaction history, so stock
+> levels, order and excess values are illustrative. The service-level backtest measures the forecast and
+> buffer against real demand, not real stockouts.
 
 ---
 
-## 3. Customer Segmentation — `models/segmentation.py`
+## 3. Customer Segmentation and Churn — `models/segmentation.py`
 
-**Question:** which groups of customers behave alike, and how should we treat each?
-
-Pipeline: log RFM features → StandardScaler → K-Means. Silhouette is reported for k = 3…8; k = 5 is
-fixed in config for interpretability (k = 3/4 merge one-time and repeat bike buyers). Ward hierarchical
-clustering on a 5,000-customer sample agrees with K-Means at **ARI 0.85**.
+**Segments:** K-Means on log-RFM, average order value, category breadth, online ratio and a store flag;
+k = 5 fixed for interpretability (best silhouette k = 3). Ward agreement ARI 0.85; **bootstrap stability
+ARI 1.00** (10 refits on 80% samples); Davies–Bouldin 1.12.
 
 | Segment | Customers | Revenue share | Action |
-|---|---|---|---|
+|---|---:|---:|---|
 | Reseller Accounts | 635 | 73.3% | account management, volume pricing |
 | Loyal High-Value | 5,132 | 20.4% | VIP programme, early access |
 | One-Time Big Spenders | 4,110 | 5.8% | cross-sell accessories for their bike |
 | Occasional Low-Value | 6,951 | 0.3% | low-cost automated promotions |
 | New Low-Value | 2,291 | 0.2% | onboarding, nudge to a second purchase |
 
-Segment names are derived from each cluster's profile (spend, frequency, recency, store share), so they
-stay correct if k or the data changes.
+**Churn risk** = probability of no order in the next 180 days. Data cut at the last month complete in
+both channels (2014-04-30). One estimator per customer type, chosen on an earlier out-of-time window:
+gradient boosting for stores, a calibrated recency rule for individuals (recent one-time buyers churn
+more).
 
-**Churn risk** = probability of no order in the next 180 days, from one logistic regression per customer
-type (Store / Individual) on log RFM-style features. It is trained on what actually happened in the most
-recent completed 180 days, and checked out of time: trained 360 days before the last order, scored
-180 days before it, compared with who really ordered afterwards.
+| Customers | Churn rate | AUC | PR-AUC | Precision at risk ≥ 0.8 |
+|---|---:|---:|---:|---:|
+| All | 59% | **0.764** | 0.791 | 81% |
+| Individuals | 61% | 0.746 | 0.788 | 81% |
+| Stores | 27% | 0.912 | 0.830 | 92% |
 
-| Customers | AUC learned model | AUC old recency rule |
-|---|---|---|
-| All | **0.789** | 0.290 |
-| Individual | **0.766** | 0.255 |
-| Store | **0.947** | 0.923 |
-
-AUC 0.5 = random. The old rule (days since last order vs. the usual gap) was **worse than random** for
-individuals: many 2022–23 bike buyers came back for accessories, while recent one-time buyers did not.
-It ranked "New Low-Value" customers safest (0.13); the learned model ranks them most at risk (0.85).
-The rule remains as a fallback when a customer type has too little history to learn from.
-
-**Calibration:** out of time, the mean predicted churn was 68% vs 67% observed (Brier 0.174 vs 0.236 for a
-constant guess), and 88% of customers scored ≥ 0.8 (the dashboard's at-risk list) really did churn. The
-0.4-0.6 band is imprecise (53% predicted, 29% observed); recalibrating it would need a third time window,
-which the data is too short for.
+Limitations: for individuals the validation window could not separate estimators, and their probabilities
+are poorly calibrated (use the ranking). Their median gap to a second order is ~1 year, so "churn" means
+"no purchase in 6 months". The previously documented AUC 0.79 included customers whose orders fell in the
+truncated last months.
 
 ---
 
 ## 4. Product Recommendation — `models/recommendation.py`
-
-**Question:** what else will this basket / this customer buy?
 
 | Method | Idea |
 |---|---|
 | Popularity | most-ordered products (baseline) |
 | Association Rules | confidence(i → j) for pairs in ≥ 10 orders with lift > 1 |
 | Item-Item CF | cosine similarity of customer-purchase vectors |
-| **Hybrid** | w · normalised CF + (1 − w) · recent popularity; w tuned on a validation window |
+| **Hybrid** | w · normalised CF + (1 − w) · recent popularity (by customer type); "buy again" first for resellers; w tuned on the 90 days before the holdout |
 
-Hybrid refinements, each kept only because it improved the validation window and then held on the holdout:
+Holdout: last 90 days.
 
-- **Recent popularity:** orders count 0.5^(age / 30 days), so the blend follows the current product range.
-- **Popularity by customer type** for customer recommendations (resellers and individuals buy very differently).
-- **Buy again for resellers:** 82% of resellers re-order products they bought before, while only 12% of
-  individuals do. Store customers get their past (still-selling) products first, labelled "Buy again".
+| Method | Basket hit@5 | Basket NDCG@5 | Next-purchase hit@5 | …new products only | Catalogue coverage |
+|---|---:|---:|---:|---:|---:|
+| Popularity | 25.8% | 0.165 | 51.6% | 51.1% | 5% |
+| Association Rules | 37.8% | 0.293 | 26.7% | 23.4% | 60% |
+| Item-Item CF | 38.7% | 0.309 | 17.6% | 14.8% | 67% |
+| **Hybrid** | **42.8%** | **0.322** | **55.2%** | 50.3% | **67%** |
 
-Evaluation on the last 90 days (weights tuned on the 90 days before):
-
-| Method | Product page hit@5 | Customer next purchase hit@5 | …new products only |
-|---|---|---|---|
-| Popularity (baseline) | 25.8% | 51.6% | 51.1% |
-| Association Rules | 37.8% | 26.7% | 23.5% |
-| Item-Item CF | 38.7% | 17.6% | 14.8% |
-| Hybrid, previous version | 42.1% | 51.7% | 51.3% |
-| **Hybrid** | **42.8%** | **55.2%** | 50.3% |
-
-For product pages ("customers also bought") the hybrid is 66% better than popularity. For a customer's
-next purchase the gain comes from resellers' re-orders; on **new** products only, the hybrid is about
-level with popularity (individuals mostly come back for the same best-selling accessories), which is
-why that column is reported separately. Only products sold in the last 90 days are recommended.
+The next-purchase gain comes from resellers' re-orders; on new products only, the hybrid is level with
+popularity. The trained hybrid is saved (`artifacts/product_recommender.pkl`) so the API can score any
+basket.
 
 ---
 
 ## 5. Monitoring — `models/monitoring.py`
 
-Runs after the models on every pipeline run (so `--watch` builds a history). It appends the run's key
-metrics to `outputs/monitoring/metrics_history.csv` and runs five health checks, shown on the dashboard's
-Overview page. Warnings never stop the pipeline.
+Runs after the models on every pipeline run; appends to `outputs/monitoring/metrics_history.csv`.
 
 | Check | Warns when |
 |---|---|
-| forecast vs naive (recent) | the model's WAPE on the last 3 evaluated months is worse than naive: demand has probably shifted |
-| forecast degradation | test WAPE is more than 20% worse than the previous run |
-| safety stock | the backtested service level is more than 2 points below target |
-| churn model | out-of-time AUC below 0.60 or not better than the recency rule |
+| forecast vs best baseline (recent) | the model's WAPE on the last 3 evaluated months is worse than the best simple baseline |
+| forecast degradation | test WAPE more than 20% worse than the previous run |
+| safety stock | backtested service level more than 2 points below target |
+| churn model | AUC below 0.60 or not better than the recency rule in its better direction |
 | recommendations | the hybrid no longer beats popularity on product pages |
 
 ---
+
+## 6. Model registry and API
+
+Every training run saves a new version: `artifacts/registry/<model>/v<N>/` (model + metadata) and an
+index `versions.json`; `artifacts/<model>.pkl` is the current version. The FastAPI service (`api/`)
+serves forecasts, inventory decisions, alerts, live recommendations and churn risk, with the model
+version in every response. See the README.
 
 ## Where results are stored
 

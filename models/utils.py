@@ -41,20 +41,53 @@ def save_output(df: pd.DataFrame, module: str, filename: str) -> Path:
     return path
 
 
+REGISTRY_DIR = ARTIFACT_DIR / "registry"
+
+
 def save_model(model, name: str, metadata: dict | None = None) -> Path:
-    """Pickle a trained model plus a JSON sidecar with its metadata."""
+    """
+    Save a trained model as a new version and make it the current one.
+
+        artifacts/registry/<name>/v<N>/model.pkl + metadata.json   every version, never overwritten
+        artifacts/registry/<name>/versions.json                    index: version, trained_at, metrics
+        artifacts/<name>.pkl + <name>.json                         current version (what the pipeline,
+                                                                   dashboard and API load)
+    """
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    path = ARTIFACT_DIR / f"{name}.pkl"
-    with open(path, "wb") as f:
-        pickle.dump(model, f)
-    meta = {"name": name, "trained_at": datetime.now().isoformat(timespec="seconds"), **(metadata or {})}
-    (ARTIFACT_DIR / f"{name}.json").write_text(json.dumps(meta, indent=2, default=str))
-    return path
+    model_dir = REGISTRY_DIR / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+    index_path = model_dir / "versions.json"
+    index = json.loads(index_path.read_text()) if index_path.exists() else []
+    version = (max(v["model_version"] for v in index) + 1) if index else 1
+
+    # registry keys come last so model metadata can never overwrite them
+    meta = {"name": name, **(metadata or {}), "model_version": version,
+            "trained_at": datetime.now().isoformat(timespec="seconds")}
+    version_dir = model_dir / f"v{version}"
+    version_dir.mkdir()
+    payload = pickle.dumps(model)
+    for target in (version_dir / "model.pkl", ARTIFACT_DIR / f"{name}.pkl"):
+        target.write_bytes(payload)
+    meta_text = json.dumps(meta, indent=2, default=str)
+    (version_dir / "metadata.json").write_text(meta_text)
+    (ARTIFACT_DIR / f"{name}.json").write_text(meta_text)
+
+    summary = {k: v for k, v in meta.items() if isinstance(v, (int, float, str)) and k != "name"}
+    index.append(summary)
+    index_path.write_text(json.dumps(index, indent=2, default=str))
+    return ARTIFACT_DIR / f"{name}.pkl"
 
 
-def load_model(name: str):
-    with open(ARTIFACT_DIR / f"{name}.pkl", "rb") as f:
+def load_model(name: str, version: int | None = None):
+    """Current version by default, or a specific registered version."""
+    path = ARTIFACT_DIR / f"{name}.pkl" if version is None else REGISTRY_DIR / name / f"v{version}" / "model.pkl"
+    with open(path, "rb") as f:
         return pickle.load(f)
+
+
+def model_metadata(name: str) -> dict:
+    path = ARTIFACT_DIR / f"{name}.json"
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def save_metrics(module: str, metrics: dict) -> None:

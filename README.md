@@ -12,15 +12,22 @@ product recommendations — end to end, from PostgreSQL to an interactive dashbo
 
 # 📊 Results
 
+Measured on the classic AdventureWorks database (orders 2011-05 → 2014-06). Every model is compared on
+held-out time periods with simple baselines and with the previous version; all choices are made on a
+validation period and the test period is scored once.
+
 | Module | Approach | Result (held-out data) |
 |---|---|---|
-| **Demand Forecasting** | Gradient-boosting ensemble (Poisson + scale-free target), recency-weighted walk-forward retraining, conformal 80% intervals calibrated per volume group | WAPE **17.1%** vs 20.6% naive → **16.7% lower error** |
-| **Inventory Optimization** | Safety stock (95% service level), reorder point, EOQ driven by the forecast | Backtested service level **95.6%** (target 95%); 50 stock-out risks flagged, **$12.0M** excess stock found, **92%** agreement with AdventureWorks' own reorder decisions |
-| **Customer Segmentation** | K-Means on log-RFM features, checked against hierarchical clustering; learned churn model | 5 named, actionable segments; ARI **0.85** vs Ward clustering; churn AUC **0.79** (old recency rule: 0.29) |
-| **Product Recommendation** | Item-item collaborative filtering blended with recent, customer-type popularity; "buy again" for resellers | "Also bought" hit@5 **42.8%** vs 25.8% popularity; next purchase hit@5 **55.2%** vs 51.6% |
+| **Demand Forecasting** | Global LightGBM for reseller demand + last month for online demand; reseller batches assigned to the month they close; rolling-origin backtest | Test WAPE **17.8%** vs 25.6% naive → **30.6% lower error** (95% CI of the difference −6.1 to −10.1 points); previous model 20.2% |
+| **Inventory Optimization** | Safety stock with demand *and* lead-time uncertainty; lead times observed from work orders and vendors | Backtested service level **98.4%** (target 95%; previously 82.7%) |
+| **Customer Segmentation** | K-Means on behavioural features, checked against Ward clustering and bootstrap refits | 5 named segments; ARI 0.85 vs Ward, **stability ARI 1.00** |
+| **Churn Prediction** | Per customer type, chosen out of time: gradient boosting (stores), calibrated recency rule (individuals) | AUC **0.764** (stores 0.912); 81% of customers flagged at risk really churn |
+| **Product Recommendation** | Item-item CF blended with recent, customer-type popularity; "buy again" for resellers | "Also bought" hit@5 **42.8%** vs 25.8% popularity; catalogue coverage 67% vs 5% |
 
-Every model is compared with a simple baseline on a time-based holdout it never saw during model
-selection. Full details: [`docs/AI_Modules.md`](docs/AI_Modules.md) and [`reports/`](reports/).
+Zero-shot time-series foundation models (Chronos-Bolt, Chronos-2, TimesFM 2.5) were benchmarked and did
+not beat the naive forecast on this data, so they are not in production. Details:
+[`docs/Experiment_Report.md`](docs/Experiment_Report.md) · [`docs/AI_Modules.md`](docs/AI_Modules.md) ·
+[`docs/Database_Analysis.md`](docs/Database_Analysis.md) · [`docs/Model_Audit.md`](docs/Model_Audit.md)
 
 ---
 
@@ -85,30 +92,55 @@ producing wrong numbers; adjust the matching `database/sql/extract_*.sql`.
 streamlit run dashboard/app.py
 ```
 
-### 5. Run the tests
+### 5. Serve the models (API)
+
+```bash
+uvicorn api.main:app --reload          # interactive docs: http://127.0.0.1:8000/docs
+```
+
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/forecast/{product_id}` | next-month forecast, 80% interval, reseller/online split |
+| `POST /api/v1/forecast/batch` | forecasts for a list of products (unknown IDs reported) |
+| `GET /api/v1/inventory/recommendations/{product_id}` | status, reorder point, order quantity, reason |
+| `GET /api/v1/inventory/alerts?severity=Critical` | stock-out / reorder / excess alerts |
+| `POST /api/v1/recommendations` | live recommendations for a basket and/or a customer |
+| `GET /api/v1/customers/{customer_id}/churn-risk` | churn probability, segment, at-risk flag |
+| `GET /api/v1/models`, `/api/v1/models/metrics` | model versions and evaluation metrics |
+
+The API only serves results: training happens in the pipeline, and the API reloads after each run.
+
+### 6. Run the tests
 
 ```bash
 pytest
+```
+
+### 7. Reproduce the research (optional)
+
+```bash
+pip install -r requirements-research.txt
+python -m experiments.run_stage1      # ... run_stage3, 3b, 3c, 4, 5 (see experiments/README.md)
 ```
 
 ---
 
 # ✨ Features
 
-- PostgreSQL database integration and automated ETL pipeline
-- Data cleaning with table-specific rules, **38 automated validation checks** (keys, foreign keys, ranges)
-- Data profiling reports
-- 10 feature-engineering scripts (sales, products, inventory, customers, territories, calendar, demand)
-- Automatic detection of incomplete months (partial first month / truncated last months)
-- Demand forecasting with leakage-safe, walk-forward evaluation and prediction intervals
-- Inventory optimization (safety stock, reorder point, EOQ, alerts)
-- Customer segmentation with a learned, out-of-time-validated churn model
-- Product recommendation ("customers also bought", per-customer and "buy again")
-- Results written back to PostgreSQL in an `ai` schema (see the AI ERD)
-- Streamlit dashboard that refreshes itself after each run
-- `--watch` mode: results stay current as the database changes
-- Model monitoring: metric history per run + 5 health checks (demand shift, degradation, service level, churn, recommendations)
-- 35 unit tests + GitHub Actions CI
+- PostgreSQL extraction (sales, products, customers, inventory, territories, **observed lead times**)
+- Data cleaning, **38 automated validation checks**, profiling
+- Feature engineering with automatic detection of incomplete months (per sales channel)
+- Leakage-safe demand features shared by the pipeline and the research lab
+- Demand forecasting with rolling-origin backtesting, bootstrap confidence intervals and conformal intervals
+- Inventory optimization (safety stock with lead-time uncertainty, reorder point, EOQ, alerts)
+- Customer segmentation with stability checks; churn model chosen per customer type out of time
+- Product recommendation ("customers also bought", per customer, "buy again") with ranking and coverage metrics
+- **Versioned model registry** (`artifacts/registry/`)
+- **FastAPI inference service** with request validation and model versions in every response
+- Experiment lab with a run registry (`experiments/`): baselines, LightGBM, Optuna, Chronos, TimesFM
+- Results written back to PostgreSQL in an `ai` schema; Streamlit dashboard that refreshes after each run
+- `--watch` mode, model monitoring with 5 health checks and metric history
+- 58 tests (data, leakage, models, registry, API) + GitHub Actions CI
 
 ---
 
@@ -119,10 +151,11 @@ pytest
 | Language | Python 3.11+ |
 | Database | PostgreSQL |
 | Data Processing | Pandas, NumPy, SciPy |
-| Machine Learning | Scikit-learn |
+| Machine Learning | scikit-learn, LightGBM |
+| Research | Optuna, statsmodels, Chronos, TimesFM (`requirements-research.txt`) |
+| API | FastAPI, Uvicorn, Pydantic |
 | Dashboard & Visualization | Streamlit, Plotly |
 | Testing & CI | Pytest, GitHub Actions |
-| Version Control | Git & GitHub |
 
 ---
 
@@ -133,29 +166,28 @@ SupplyMind-AI
 ├── run_pipeline.py              one command for the whole pipeline
 ├── config/config.py             DB settings (.env), paths, all model parameters
 ├── database/
-│   ├── connection.py
-│   ├── sql/                     extract_*.sql + ai_schema.sql
+│   ├── sql/                     extract_*.sql (incl. lead times) + ai_schema.sql
 │   ├── erd/                     business & AI ER diagrams
 │   └── data/                    raw / processed / features / outputs (generated, git-ignored)
 ├── scripts/
 │   ├── run_etl.py, etl.py       extraction
-│   ├── process_data.py          cleaning
-│   ├── validate_data.py         validation checks
-│   ├── profile_data.py          profiling
-│   ├── feature_engineering/     10 feature builders + build_all_features.py
-│   ├── forecasting/             forecasting dataset + baselines
+│   ├── process_data.py, validate_data.py, profile_data.py
+│   ├── feature_engineering/     feature builders
+│   ├── forecasting/             demand panel + features (v2), v1 dataset and baselines
 │   └── load_ai_results.py       writes results to the ai schema
 ├── models/
-│   ├── forecasting.py           Phase 6
-│   ├── inventory.py             Phase 7
-│   ├── segmentation.py          Phase 8
-│   ├── recommendation.py        Phase 9
-│   ├── monitoring.py            health checks + metric history per run
-│   └── utils.py
-├── dashboard/                   Phase 10 — Streamlit app
-├── reports/                     generated markdown reports (validation, profile, model results)
+│   ├── forecasting.py           demand forecasting v2 (pipeline stage)
+│   ├── demand_models.py         production forecaster + simple baselines
+│   ├── backtesting.py           rolling-origin protocol, metrics, bootstrap
+│   ├── forecasting_legacy.py    v1 forecaster (kept as a baseline)
+│   ├── inventory.py, segmentation.py, recommendation.py, monitoring.py
+│   └── utils.py                 reports, outputs, versioned model registry
+├── api/                         FastAPI inference service
+├── experiments/                 research lab: stages 1-5, run registry, results
+├── dashboard/                   Streamlit app
+├── reports/                     generated markdown reports
 ├── tests/                       pytest suite
-└── docs/                        architecture, data flow, features, AI modules, roadmap, changelog
+└── docs/                        database analysis, audit, experiments, modules, architecture
 ```
 
 ---
@@ -217,10 +249,10 @@ Pages: Overview · Demand Forecast · Inventory · Customers · Recommendations.
 
 # 📈 Future Improvements
 
-- FastAPI backend
 - Docker deployment
 - Alerts (email / Teams) when a health check fails
 - Component planning from the bill of materials
+- Rolling interval calibration; better handling of near-dead products (see the experiment report)
 - Cloud deployment (AWS/Azure)
 
 See the [Roadmap](docs/Roadmap.md) and [Changelog](docs/Changelog.md).

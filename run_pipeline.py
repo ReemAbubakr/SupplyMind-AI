@@ -117,6 +117,10 @@ def watch(stages, minutes: float) -> None:
 
 
 def main():
+    # Reports print non-ASCII characters (→, €); on Windows a redirected stdout defaults to cp1252.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skip-etl", action="store_true", help="use existing database/data/raw/*.csv")
     parser.add_argument("--skip-db-load", action="store_true", help="do not write to the ai schema")

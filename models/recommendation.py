@@ -62,7 +62,7 @@ from config.config import (
     REBUY_FOR_STORES,
     TOP_N_RECOMMENDATIONS,
 )
-from models.utils import df_to_markdown, save_metrics, save_output, write_report
+from models.utils import df_to_markdown, save_metrics, save_model, save_output, write_report
 
 BASKETS_PATH = FEATURE_DIR / "products" / "order_baskets.csv"
 PRODUCTS_PATH = FEATURE_DIR / "products" / "product_features.csv"
@@ -250,7 +250,45 @@ def tune_weights(baskets: pd.DataFrame, holdout_cutoff, n: int) -> dict:
     return weights
 
 
-def evaluate(train: pd.DataFrame, test: pd.DataFrame, weights: dict, n: int = TOP_N_RECOMMENDATIONS) -> pd.DataFrame:
+def ndcg(recs: list, relevant: set, n: int) -> float:
+    """Binary-relevance NDCG@n."""
+    gain = sum(1 / np.log2(rank + 2) for rank, p in enumerate(recs[:n]) if p in relevant)
+    ideal = sum(1 / np.log2(rank + 2) for rank in range(min(len(relevant), n)))
+    return gain / ideal if ideal else 0.0
+
+
+def ranking_metrics(model, basket_tasks, next_tasks, n, method, weights, groups: pd.Series | None = None) -> dict:
+    """
+    Beyond hit rate: NDCG@n on both tasks; precision / recall @n on next purchase; catalogue
+    coverage (share of recommendable products that appear in any list) and intra-list diversity
+    (distinct subcategories / list length) over both tasks.
+    """
+    shown, basket_ndcg, prec, rec, next_ndcg, diversity = set(), [], [], [], [], []
+    for ctx, held in basket_tasks:
+        recs = model.recommend(ctx, n, method, weights["basket"])
+        shown.update(recs)
+        basket_ndcg.append(ndcg(recs, {held}, n))
+        if groups is not None and recs:
+            diversity.append(groups.reindex(recs).nunique() / len(recs))
+    for ctx, future, bought, ctype in next_tasks:
+        recs = model.recommend(ctx, n, method, weights["customer"], customer_type=ctype, history=bought)
+        shown.update(recs)
+        hits = len(set(recs) & future)
+        prec.append(hits / n)
+        rec.append(hits / len(future))
+        next_ndcg.append(ndcg(recs, future, n))
+    return {
+        f"basket_ndcg@{n}": float(np.mean(basket_ndcg)),
+        f"next_precision@{n}": float(np.mean(prec)),
+        f"next_recall@{n}": float(np.mean(rec)),
+        f"next_ndcg@{n}": float(np.mean(next_ndcg)),
+        "catalog_coverage": len(shown) / max(int(model.allowed_.sum()), 1),
+        "intra_list_diversity": float(np.mean(diversity)) if diversity else float("nan"),
+    }
+
+
+def evaluate(train: pd.DataFrame, test: pd.DataFrame, weights: dict, n: int = TOP_N_RECOMMENDATIONS,
+             groups: pd.Series | None = None) -> pd.DataFrame:
     model = Recommender().fit(train)
     basket_tasks, next_tasks = build_tasks(train, test, set(model.products_))
 
@@ -262,11 +300,13 @@ def evaluate(train: pd.DataFrame, test: pd.DataFrame, weights: dict, n: int = TO
             f"basket_hit@{n}": basket_hit(model, basket_tasks, n, method, weights["basket"]),
             f"next_purchase_hit@{n}": next_any,
             f"next_purchase_new_hit@{n}": next_new,
+            **ranking_metrics(model, basket_tasks, next_tasks, n, method, weights, groups),
             "basket_tasks": len(basket_tasks),
             "next_purchase_customers": len(next_tasks),
         })
         print(f"  {method:18s} basket hit@{n} {rows[-1][f'basket_hit@{n}']:.3f} | "
-              f"next-purchase hit@{n} {next_any:.3f} (new products only {next_new:.3f})")
+              f"next-purchase hit@{n} {next_any:.3f} (new products only {next_new:.3f}) | "
+              f"coverage {rows[-1]['catalog_coverage']:.2f}")
     return pd.DataFrame(rows)
 
 
@@ -322,7 +362,8 @@ def main():
     print("=" * 70)
 
     baskets = pd.read_csv(BASKETS_PATH, parse_dates=["orderdate"]).sort_values("orderdate")
-    names = pd.read_csv(PRODUCTS_PATH).set_index("productid")["name"]
+    product_table = pd.read_csv(PRODUCTS_PATH).set_index("productid")
+    names, subcategories = product_table["name"], product_table["subcategory"]
     n = TOP_N_RECOMMENDATIONS
 
     train, test, cutoff = split_by_time(baskets)
@@ -330,7 +371,7 @@ def main():
     print("Tuning Hybrid weights on the validation window...")
     weights = tune_weights(baskets, cutoff, n)
     print("Holdout evaluation:")
-    evaluation = evaluate(train, test, weights, n)
+    evaluation = evaluate(train, test, weights, n, groups=subcategories)
     save_output(evaluation, "recommendation", "evaluation.csv")
 
     recent_products = baskets.loc[baskets["orderdate"] > cutoff, "productid"].unique()
@@ -355,6 +396,12 @@ def main():
         "customers_with_recommendations": int(by_customer["customerid"].nunique()),
     }
     save_metrics("recommendation", metrics)
+    save_model(final, "product_recommender", {
+        "method": "Hybrid", "hybrid_weights": weights, "top_n": n,
+        "holdout_basket_hit": float(eval_idx.loc["Hybrid", f"basket_hit@{n}"]),
+        "holdout_next_purchase_hit": float(eval_idx.loc["Hybrid", f"next_purchase_hit@{n}"]),
+        "recommendable_products": int(final.allowed_.sum()),
+    })
 
     pop = eval_idx.loc["Popularity", f"basket_hit@{n}"]
     pop_next = eval_idx.loc["Popularity", f"next_purchase_hit@{n}"]
@@ -383,7 +430,16 @@ def main():
         f"- Customer next purchase, new products only: {eval_idx.loc[best, f'next_purchase_new_hit@{n}']:.1%} "
         f"vs popularity {pop_new:.1%} (re-orders excluded)",
         "",
-        df_to_markdown(evaluation),
+        df_to_markdown(evaluation[["method", f"basket_hit@{n}", f"next_purchase_hit@{n}",
+                                   f"next_purchase_new_hit@{n}", "basket_tasks", "next_purchase_customers"]]),
+        "",
+        "### Ranking quality, coverage and diversity",
+        "",
+        "NDCG@n weights hits by rank; precision / recall @n on the customer's later purchases; coverage = share of "
+        "recommendable products that appear in any list; diversity = distinct subcategories per list.",
+        "",
+        df_to_markdown(evaluation[["method", f"basket_ndcg@{n}", f"next_precision@{n}", f"next_recall@{n}",
+                                   f"next_ndcg@{n}", "catalog_coverage", "intra_list_diversity"]]),
         "",
         f"- {rules:,} association rules (pairs bought together in ≥{MIN_PAIR_ORDERS} orders with lift > 1)",
         f"- Recommendations for {metrics['products_with_recommendations']} products and "

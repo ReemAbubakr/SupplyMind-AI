@@ -8,7 +8,8 @@ on the dashboard. Warnings never stop the pipeline: they tell you when to
 look closer.
 
 Checks
-    forecast_vs_naive_recent  model vs naive WAPE on the last 3 evaluated months.
+    forecast_vs_baseline_recent  model vs the best simple baseline (chosen on validation) on the
+                              last 3 evaluated months.
                               Models learn from history, so after a sudden demand
                               shift they lag (AdventureWorks, June 2024): this is
                               the early warning.
@@ -49,9 +50,11 @@ def recent_forecast_scores(months: int = RECENT_MONTHS) -> dict:
         return {}
     t = pd.read_csv(path, parse_dates=["forecast_month"])
     recent = t[t["forecast_month"].isin(sorted(t["forecast_month"].unique())[-months:])]
+    reference = "prediction_best_baseline" if "prediction_best_baseline" in recent else "prediction_naive"
     return {
         "recent_wape_model": wape(recent["actual"], recent["prediction_model"]),
         "recent_wape_naive": wape(recent["actual"], recent["prediction_naive"]),
+        "recent_wape_baseline": wape(recent["actual"], recent[reference]),
     }
 
 
@@ -70,7 +73,8 @@ def snapshot() -> dict:
         "service_level_achieved": service.get("achieved"),
         "service_level_target": service.get("target"),
         "churn_auc_model": seg.get("churn", {}).get("auc_model_all"),
-        "churn_auc_rule": seg.get("churn", {}).get("auc_rule_all"),
+        # the rule in whichever direction ranks better (AUC < 0.5 means it ranks backwards)
+        "churn_auc_rule": seg.get("churn", {}).get("auc_rule_best_all", seg.get("churn", {}).get("auc_rule_all")),
         "basket_hit_hybrid": evaluation.get("Hybrid", {}).get(f"basket_hit@{n}"),
         "basket_hit_popularity": evaluation.get("Popularity", {}).get(f"basket_hit@{n}"),
         "next_hit_hybrid": evaluation.get("Hybrid", {}).get(f"next_purchase_hit@{n}"),
@@ -89,11 +93,12 @@ def missing(*values) -> bool:
 def health_checks(row: dict, previous: dict | None = None) -> list[dict]:
     checks = []
 
-    m, nv = row.get("recent_wape_model"), row.get("recent_wape_naive")
+    m = row.get("recent_wape_model")
+    nv = row.get("recent_wape_baseline", row.get("recent_wape_naive"))
     checks.append(check(
-        "forecast_vs_naive_recent", None if missing(m, nv) else m <= nv,
+        "forecast_vs_baseline_recent", None if missing(m, nv) else m <= nv,
         "" if missing(m, nv) else
-        f"last {RECENT_MONTHS} months WAPE: model {m:.1%} vs naive {nv:.1%}"
+        f"last {RECENT_MONTHS} months WAPE: model {m:.1%} vs best simple baseline {nv:.1%}"
         + ("" if m <= nv else " (demand may have shifted; the model needs a few months to adapt)")))
 
     cur, prev = row.get("forecast_wape"), (previous or {}).get("forecast_wape")

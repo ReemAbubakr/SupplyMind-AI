@@ -24,7 +24,7 @@ AI_TABLES = [
 
 MODELS = {
     "forecasting": ("Demand Forecaster", "Next-month demand per product",
-                    "HistGradientBoosting (Poisson) ensemble, walk-forward", "demand_forecaster"),
+                    "LightGBM per sales channel (Poisson), rolling-origin backtest", "demand_forecaster"),
     "inventory": ("Inventory Optimizer", "Safety stock, reorder point and EOQ recommendations",
                   "Statistical inventory policy (z-score safety stock + EOQ)", None),
     "segmentation": ("Customer Segmenter", "Behavioural customer segments and churn risk",
@@ -110,7 +110,7 @@ def main():
             # --- features + importance -------------------------------------------
             importance = read("forecasting", "feature_importance.csv")
             insert(cur, "featurestore", ["featurename", "description", "sourcetable", "datatype", "refreshfrequency"],
-                   [(f, "Forecasting feature", "features/demand/forecasting_dataset.csv", "numeric", "Monthly")
+                   [(f, "Forecasting feature", "scripts/forecasting/demand_features.py", "numeric", "Monthly")
                     for f in importance["feature"]])
             cur.execute("SELECT featureid, featurename FROM ai.featurestore")
             feature_ids = {name: fid for fid, name in cur.fetchall()}

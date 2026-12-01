@@ -1,5 +1,31 @@
 # Changelog
 
+## December 2026: Audit, demand forecasting v2, API
+
+Approach: audit the database and every model before changing anything; fix the data representation
+first; compare every candidate on identical rolling-origin folds; choose on validation, score test once.
+Details: [Database_Analysis.md](Database_Analysis.md), [Model_Audit.md](Model_Audit.md),
+[Experiment_Report.md](Experiment_Report.md).
+
+- **Correction.** The results in the entries below were measured on a date-shifted AdventureWorks release
+  and **do not reproduce on the classic database**. On it, forecasting v1 scored test WAPE 61.6% (not
+  17.1%) with 45.5% interval coverage, losing to three simple baselines; the safety-stock backtest was
+  82.7% (not 95.6%); the churn AUC of 0.79 counted customers in two truncated months as churned.
+- **Demand representation.** Reseller batches dated the 1st of the next month are assigned to the month they
+  close; completeness is checked per channel (May 2014 is incomplete); products keep their rows until
+  their SellEndDate; new products are forecast from their first month.
+- **Forecasting v2.** LightGBM for reseller units (with reseller-cycle features) + last month for online
+  units. Test WAPE **17.8%** vs 25.6% naive and 20.2% for v1, with bootstrap confidence intervals.
+  Chronos-Bolt, Chronos-2 and TimesFM 2.5 benchmarked zero-shot and not adopted (no better than naive).
+- **Inventory.** Observed lead times (work orders, vendors) and lead-time uncertainty in safety stock;
+  backtested service level 82.7% → 98.4%.
+- **Churn.** Truncated months excluded; estimator chosen per customer type on an earlier window; PR-AUC,
+  Brier, precision/recall at the at-risk threshold, calibration table. AUC 0.764 (stores 0.912).
+- **Segmentation.** Bootstrap stability (ARI 1.00) and Davies–Bouldin added.
+- **Recommendation.** NDCG, precision/recall, catalogue coverage and diversity added; model saved for the API.
+- **Engineering.** Versioned model registry, FastAPI inference service, experiment lab with a run registry,
+  monitoring against the best baseline, 58 tests.
+
 ## November 2026: Error analysis, calibration and monitoring
 
 Approach: find where the models fail, check whether their probabilities and ranges can be trusted,

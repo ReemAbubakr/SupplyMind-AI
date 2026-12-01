@@ -1,5 +1,5 @@
 """
-Phase 6 — Demand Forecasting (Day 3: machine-learning models)
+Phase 6 — Demand Forecasting, version 1 (kept as the legacy baseline; the pipeline uses models/forecasting.py)
 
 Predict next month's demand for every product.
 
@@ -46,7 +46,7 @@ Outputs
     reports/forecasting_results.md
     artifacts/demand_forecaster.pkl
 
-    python -m models.forecasting
+    python -m models.forecasting_legacy
 """
 
 import numpy as np
@@ -410,3 +410,39 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# ============================================================
+# Adapter: run a legacy candidate in the v2 rolling-origin backtest
+# ============================================================
+
+def backtest_forecaster(model_name: str, half_life=FORECAST_RECENCY_HALF_LIFE, fallback: str = "mean3"):
+    """
+    forecaster(train, rows) for models/backtesting.py, using the legacy candidate `model_name`
+    with its original features (renamed in scripts/forecasting/demand_features.py: LEGACY).
+    The legacy dataset needs 6 months of history, so it trains on those rows only; rows it
+    cannot score (< 7 months of history) get `fallback` (3-month mean) so every method is
+    scored on the same rows. The coverage gap is reported by the caller.
+    """
+    from scripts.forecasting.demand_features import LEGACY
+
+    names = ["category_code" if c == "category_code_legacy" else c for c in LEGACY]
+    model = candidate_models()[model_name]
+
+    def forecast(train: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray:
+        fit_rows = train.dropna(subset=["demand_lag_6", "demand_rolling_std_6"])
+        months = pd.to_datetime(fit_rows["month"])
+        weights = None
+        if half_life:
+            age = (months.max().year - months.dt.year) * 12 + (months.max().month - months.dt.month)
+            weights = (0.5 ** (age / half_life)).to_numpy()
+        with threadpool_limits(limits=1, user_api="openmp"):
+            fitted = clone(model).fit(fit_rows[LEGACY].set_axis(names, axis=1), fit_rows["target"],
+                                      sample_weight=weights)
+        pred = rows[fallback].to_numpy(float).copy()
+        ok = (rows["demand_lag_6"].notna() & rows["demand_rolling_std_6"].notna()).to_numpy()
+        if ok.any():
+            pred[ok] = fitted.predict(rows.loc[ok, LEGACY].set_axis(names, axis=1))
+        return pred
+
+    return forecast

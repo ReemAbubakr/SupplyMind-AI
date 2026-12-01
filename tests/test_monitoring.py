@@ -20,8 +20,14 @@ def test_healthy_run_has_no_warnings():
 def test_demand_shift_and_degradation_are_flagged():
     shifted = HEALTHY | {"recent_wape_model": 0.40, "recent_wape_naive": 0.30, "forecast_wape": 0.25}
     result = statuses(shifted, previous={"forecast_wape": 0.17})
-    assert result["forecast_vs_naive_recent"] == "warning"
+    assert result["forecast_vs_baseline_recent"] == "warning"
     assert result["forecast_degradation"] == "warning"          # 0.25 > 0.17 * 1.2
+
+
+def test_forecast_is_compared_with_the_best_baseline_not_only_naive():
+    # beats naive but loses to the best simple baseline -> warning
+    row = HEALTHY | {"recent_wape_model": 0.30, "recent_wape_naive": 0.40, "recent_wape_baseline": 0.25}
+    assert statuses(row, previous={"forecast_wape": 0.17})["forecast_vs_baseline_recent"] == "warning"
 
 
 def test_bad_decisions_and_weak_models_are_flagged():

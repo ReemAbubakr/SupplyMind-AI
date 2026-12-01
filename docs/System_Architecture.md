@@ -40,8 +40,16 @@
   Outputs (database/data/outputs/)   ai schema in PostgreSQL
   + reports/*.md                     (scripts/load_ai_results.py)
             │
-            ▼
-   Business Dashboard (dashboard/app.py, Streamlit)
+     ┌──────┴───────────────────────┐
+     ▼                              ▼
+ Business Dashboard           Inference API (api/, FastAPI)
+ (dashboard/app.py)           forecasts · inventory · alerts ·
+                              live recommendations · churn risk
+                                    ▲
+                    artifacts/ (current model) + artifacts/registry/<model>/v<N>/
+
+ Research lab (experiments/): same panel, features and backtest code as the pipeline;
+ every run logged to experiments/results/registry.jsonl
 ```
 
 ## Layers
@@ -52,8 +60,13 @@
 | Extraction | `scripts/run_etl.py`, `scripts/etl.py`, `database/sql/` | `database/data/raw/` |
 | Processing | `scripts/process_data.py`, `validate_data.py`, `profile_data.py` | `database/data/processed/`, `reports/data_*.md` |
 | Features | `scripts/feature_engineering/` | `database/data/features/` |
-| Forecast dataset & baselines | `scripts/forecasting/` | `features/demand/forecasting_dataset.csv`, `outputs/forecasting/baseline_results.csv` |
+| Demand panel & features | `scripts/forecasting/demand_panel.py`, `demand_features.py` | shared by the pipeline and `experiments/` |
+| Backtest protocol | `models/backtesting.py` | rolling origins, metrics, bootstrap CIs |
+| v1 forecast dataset & baselines | `scripts/forecasting/build_forecasting_dataset.py`, `evaluate_baselines.py` | kept for the v1 comparison |
 | AI models | `models/` | `database/data/outputs/<module>/`, `reports/*_results.md`, `artifacts/*.pkl` |
+| Model registry | `models/utils.save_model` | `artifacts/registry/<model>/v<N>/`, `versions.json` |
+| API | `api/main.py` (FastAPI) | `/api/v1/...`, inference only |
+| Research | `experiments/` | `experiments/results/` (stage tables, run registry, predictions) |
 | Monitoring | `models/monitoring.py` | `outputs/monitoring/` (metric history per run, health checks shown on the dashboard) |
 | Persistence | `scripts/load_ai_results.py`, `database/sql/ai_schema.sql` | `ai.*` tables (design: `database/erd/ai_erd.dml`) |
 | Presentation | `dashboard/app.py` | Streamlit web app |
@@ -72,3 +85,11 @@
   shifted dates.
 - **Honest evaluation.** Every model is compared with a simple baseline on a
   time-based holdout it never saw during model selection.
+- **Training separate from inference.** Only the pipeline trains. The API loads saved outputs and
+  models, reloads after each pipeline run and never retrains during a request. Monthly forecasts are
+  computed in batch; recommendations are scored live from the saved model.
+- **One code path for research and production.** The panel, features, backtest and production model
+  are imported by both `experiments/` and `models/`, so a result in the lab is the result in production
+  (checked: validation WAPE 0.2947 in the lab, 0.2946 from the production class).
+- **Test set used once.** All choices (features, model, ensemble, intervals, churn estimator) are made on
+  validation windows; `experiments/results/registry.jsonl` records every test-split run.

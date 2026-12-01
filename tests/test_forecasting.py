@@ -4,7 +4,7 @@ import pytest
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 
-from models.forecasting import (
+from models.forecasting_legacy import (
     FEATURES, TARGET, AverageEnsemble, ScaledTargetRegressor, apply_interval, apply_interval_groups, fit_interval,
     fit_interval_groups, recency_weights, walk_forward,
 )

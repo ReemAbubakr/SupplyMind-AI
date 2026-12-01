@@ -15,6 +15,17 @@ Trained on 26,063 orders, evaluated on the last 90 days (5,402 orders).
 | Item-Item CF      |          0.387 |                 0.176 |                     0.148 |           4374 |                      2240 |
 | Hybrid            |          0.428 |                 0.552 |                     0.503 |           4374 |                      2240 |
 
+### Ranking quality, coverage and diversity
+
+NDCG@n weights hits by rank; precision / recall @n on the customer's later purchases; coverage = share of recommendable products that appear in any list; diversity = distinct subcategories per list.
+
+| method            |   basket_ndcg@5 |   next_precision@5 |   next_recall@5 |   next_ndcg@5 |   catalog_coverage |   intra_list_diversity |
+|:------------------|----------------:|-------------------:|----------------:|--------------:|-------------------:|-----------------------:|
+| Popularity        |           0.165 |              0.129 |           0.201 |         0.184 |              0.049 |                  0.737 |
+| Association Rules |           0.293 |              0.080 |           0.099 |         0.107 |              0.602 |                  0.599 |
+| Item-Item CF      |           0.309 |              0.056 |           0.069 |         0.076 |              0.665 |                  0.641 |
+| Hybrid            |           0.322 |              0.158 |           0.217 |         0.212 |              0.669 |                  0.688 |
+
 - 20,086 association rules (pairs bought together in ≥10 orders with lift > 1)
 - Recommendations for 171 products and 19,119 customers (only currently-selling products are suggested; 2,924 customer suggestions are "Buy again")
 

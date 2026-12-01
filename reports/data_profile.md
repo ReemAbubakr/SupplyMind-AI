@@ -25,6 +25,21 @@ Rows: **1,069** · Columns: **6** · Duplicate rows: **0**
 | bin           | int64   |       0 |      0   |         62 |     0 |    61 |
 | quantity      | int64   |       0 |      0   |        343 |     0 |   924 |
 
+## lead_times
+
+Rows: **503** · Columns: **8** · Duplicate rows: **0**
+
+| column              | dtype   |   nulls |   null_% |   distinct |   min |   max |
+|:--------------------|:--------|--------:|---------:|-----------:|------:|------:|
+| productid           | int64   |       0 |      0   |        503 |     1 |   999 |
+| makeflag            | bool    |       0 |      0   |          2 |     0 |     1 |
+| production_days_p50 | float64 |     265 |     52.7 |          7 |    10 |    16 |
+| production_days_p90 | float64 |     265 |     52.7 |         34 |    10 |    30 |
+| late_share          | float64 |     265 |     52.7 |        128 |     0 |     1 |
+| work_orders         | float64 |     265 |     52.7 |        150 |     9 |  1105 |
+| vendor_lead_days    | float64 |     238 |     47.3 |         16 |    10 |   120 |
+| vendors             | float64 |     238 |     47.3 |          3 |     1 |     3 |
+
 ## products
 
 Rows: **504** · Columns: **22** · Duplicate rows: **0**

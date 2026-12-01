@@ -3,6 +3,8 @@ pandas>=2.2
 numpy>=1.26
 scipy>=1.11
 scikit-learn>=1.5
+lightgbm>=4.3          # demand forecasting (models/demand_models.py)
+threadpoolctl>=3.0
 tabulate>=0.9          # markdown reports
 
 # Database
@@ -13,5 +15,10 @@ python-dotenv>=1.0
 streamlit>=1.50
 plotly>=5.15
 
+# API
+fastapi>=0.115
+uvicorn>=0.30
+
 # Tests
+httpx>=0.27            # FastAPI TestClient
 pytest>=8.0

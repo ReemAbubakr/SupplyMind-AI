@@ -1,42 +1,68 @@
-# Demand Forecasting Results
+# Demand Forecasting Results (v2)
 
-Target: next-month units per product. Protocol: walk-forward (retrain every month), training rows recency-weighted (half-life 12 months).
-Test months (feature month t): 2013-12-01 → 2014-04-01, 960 product-months.
+Target: next-month units per product. Representation: **rebucketed** (reseller batches dated the 1st count in the month they close; see docs/Database_Analysis.md).
+Rolling origins, model retrained at every origin. Validation origins 2013-04-01 → 2013-09-01 (all choices); test origins 2013-10-01 → 2014-03-01 (1,175 product-months, reporting only).
 
-**Selected model: HGB-Poisson-Scaled** (chosen on validation WAPE only)
+**Selected model: LightGBM reseller + naive online** (lowest validation WAPE). Best simple baseline on validation: **Naive**.
 
-- Test WAPE **0.616** vs Naive **0.936** → **34.1%** lower error
-- Test MAE 38.22 units vs Naive 58.01
-- 80% prediction interval (split-conformal, calibrated on validation separately for 2 recent-volume group(s): x0.40-x1.70; x0.75-x1.26) covers **45.5%** of test actuals
+- Test WAPE **0.178** vs best baseline (Naive) 0.256 → **30.6%** lower error (difference -0.078, 95% CI [-0.101, -0.061], product bootstrap)
+- vs v1 production model (v1 HGB-Poisson-Scaled) 0.202: difference -0.024, 95% CI [-0.038, -0.013]
+- vs Naive 0.256: 30.6% lower error
+- Bias -1.5% (positive = over-forecast)
+- 80% interval (split-conformal on validation, 4 volume group(s): x0.16-x3.21; x0.27-x1.47; x0.11-x1.47; x0.30-x1.47) covers **93.7%** of test actuals
 
 ## All models
 
-| model              | type     |   MAE test |   MAE validation |   WAPE test |   WAPE validation |
-|:-------------------|:---------|-----------:|-----------------:|------------:|------------------:|
-| HGB-Poisson-Scaled | ml       |     38.218 |            9.143 |       0.616 |             0.160 |
-| Ensemble           | ml       |     38.139 |            9.212 |       0.615 |             0.161 |
-| HGB-Poisson        | ml       |     41.487 |           10.757 |       0.669 |             0.188 |
-| RF-Scaled          | ml       |     34.374 |           10.976 |       0.554 |             0.192 |
-| Naive              | baseline |     58.015 |           12.855 |       0.936 |             0.225 |
-| Moving Average 3   | baseline |     36.580 |           14.031 |       0.590 |             0.246 |
-| Lag-2              | baseline |     30.224 |           21.734 |       0.487 |             0.381 |
-| Moving Average 6   | baseline |     36.720 |           22.356 |       0.592 |             0.392 |
+| model                            | type     |   WAPE validation |   WAPE test |   MAE test |   bias test |
+|:---------------------------------|:---------|------------------:|------------:|-----------:|------------:|
+| LightGBM reseller + naive online | ml       |             0.283 |       0.178 |     11.281 |      -0.015 |
+| v1 HGB-Poisson                   | legacy   |             0.362 |       0.232 |     14.761 |      -0.011 |
+| Naive                            | baseline |             0.364 |       0.256 |     16.257 |      -0.008 |
+| Moving Average 3                 | baseline |             0.392 |       0.257 |     16.311 |      -0.015 |
+| v1 HGB-Poisson-Scaled            | legacy   |             0.396 |       0.202 |     12.833 |       0.015 |
+| Moving Average 6                 | baseline |             0.451 |       0.301 |     19.145 |       0.057 |
+| Seasonal-3                       | baseline |             0.481 |       0.311 |     19.746 |      -0.018 |
 
-## Top 10 features (permutation importance, MAE increase)
+## Test error by segment (WAPE)
 
-| feature               |   importance_mae |
-|:----------------------|-----------------:|
-| demand_lag_1          |           20.029 |
-| demand_mean_6_incl    |            8.964 |
-| quantity_sold         |            6.616 |
-| demand_rolling_mean_3 |            4.611 |
-| demand_mean_3_incl    |            4.522 |
-| ratio_demand_lag_1    |            4.482 |
-| demand_trend_3        |            4.270 |
-| demand_expanding_mean |            3.074 |
-| daystomanufacture     |            2.662 |
-| log_listprice         |            2.547 |
+history = months since first sale at the origin; channel = share of the product's units sold to resellers so far; demand class = Syntetos-Boylan on history so far; volume = 6-month mean units.
 
-## Next-month forecast (2014-06-01)
+| segment      | value        |   LightGBM reseller + naive online |   Naive |   v1 HGB-Poisson-Scaled |    rows |     units |
+|:-------------|:-------------|-----------------------------------:|--------:|------------------------:|--------:|----------:|
+| category     | Accessories  |                              0.128 |   0.139 |                   0.150 | 132.000 | 25535.000 |
+| category     | Bikes        |                              0.168 |   0.298 |                   0.207 | 389.000 | 20982.000 |
+| category     | Clothing     |                              0.192 |   0.228 |                   0.185 | 159.000 | 18628.000 |
+| category     | Components   |                              0.305 |   0.532 |                   0.363 | 495.000 |  9476.000 |
+| channel      | mixed        |                              0.133 |   0.171 |                   0.118 | 155.000 | 19457.000 |
+| channel      | online       |                              0.130 |   0.129 |                   0.201 | 103.000 | 11500.000 |
+| channel      | reseller     |                              0.210 |   0.327 |                   0.240 | 917.000 | 43664.000 |
+| demand_class | erratic      |                              0.147 |   0.152 |                   0.105 |  39.000 |  5818.000 |
+| demand_class | intermittent |                              0.444 |   0.525 |                   0.339 | 175.000 |  1219.000 |
+| demand_class | lumpy        |                              0.781 |   0.554 |                   0.490 |  65.000 |   195.000 |
+| demand_class | smooth       |                              0.174 |   0.259 |                   0.207 | 896.000 | 67389.000 |
+| history      | 13+ m        |                              0.188 |   0.228 |                   0.165 | 371.000 | 21901.000 |
+| history      | 3-6 m        |                              0.184 |   0.385 |                   0.335 | 272.000 | 14706.000 |
+| history      | 7-12 m       |                              0.169 |   0.222 |                   0.172 | 532.000 | 38014.000 |
+| volume       | 20-60        |                              0.222 |   0.410 |                   0.275 | 466.000 | 15708.000 |
+| volume       | 5-20         |                              0.379 |   0.463 |                   0.327 | 131.000 |  1621.000 |
+| volume       | <=5          |                              2.198 |   1.000 |                   1.000 | 177.000 |   179.000 |
+| volume       | >60          |                              0.153 |   0.205 |                   0.176 | 401.000 | 57113.000 |
 
-183 products, total forecast **21,030 units** (last month actual: 15,884).
+## Top 10 features of the reseller model (share of LightGBM gain)
+
+| feature      |   reseller |   importance_mae |
+|:-------------|-----------:|-----------------:|
+| r_lag0       |      0.533 |            0.533 |
+| rc_lag0      |      0.130 |            0.130 |
+| r_cycle_mean |      0.086 |            0.086 |
+| ewm          |      0.055 |            0.055 |
+| t_phase      |      0.031 |            0.031 |
+| mean12       |      0.028 |            0.028 |
+| mean3        |      0.020 |            0.020 |
+| lag0         |      0.014 |            0.014 |
+| std6         |      0.013 |            0.013 |
+| rc_due       |      0.010 |            0.010 |
+
+## Next-month forecast (2014-05-01)
+
+183 products (0 with less than 7 months of history, which v1 could not forecast), total **11,633 units** (resellers 6,338, online 5,295; last complete month actual 15,559).
