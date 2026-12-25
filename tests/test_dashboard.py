@@ -1,20 +1,24 @@
 """Dashboard: figures derived from the outputs, and every page rendered with and without results."""
 
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from dashboard import data, views
+from dashboard.assistant import LocalAssistant
+from database import decisions
 from models.segmentation import AT_RISK_THRESHOLD
 
+ROOT = Path(__file__).resolve().parents[1]
 PAGES = ["overview", "demand", "inventory", "product", "customers", "recommendations", "model_health"]
-ROLES = ["operations", "buyer", "warehouse", "finance", "sales"]
+ROLES = ["planner", "finance", "growth", "mlops"]
 
 
-def render(page: str, profile: str = "operations") -> AppTest:
-    app = AppTest.from_string(f"from dashboard import views\nviews.{page}()", default_timeout=60)
+def render(page: str, profile: str = "planner", module: str = "views") -> AppTest:
+    app = AppTest.from_string(f"from dashboard import {module}\n{module}.{page}()", default_timeout=60)
     app.session_state["profile"] = profile
     return app.run()
 
@@ -23,10 +27,20 @@ def text(app: AppTest) -> str:
     return " ".join(m.value for m in app.markdown)
 
 
+@pytest.fixture(autouse=True)
+def no_database(monkeypatch):
+    """Pages must work without PostgreSQL; the decision tests below provide their own log."""
+    def refuse(*_):
+        raise decisions.DecisionsUnavailable("no database in tests")
+    monkeypatch.setattr(decisions, "_run", refuse)
+    data.decisions.clear()
+
+
 @pytest.fixture
 def empty(tmp_path, monkeypatch):
     for name in ("OUTPUT_DIR", "FEATURE_DIR", "ARTIFACT_DIR", "PROCESSED_DIR"):
         monkeypatch.setattr(data, name, tmp_path / name.lower())
+    monkeypatch.setattr(data, "STATE_FILE", tmp_path / "pipeline_state.json")
     return tmp_path
 
 
@@ -161,7 +175,7 @@ def test_every_profile_renders_its_home_and_product_view(results, page, profile)
 
 def test_profiles_change_what_the_home_page_shows(results):
     assert len({text(render("overview", p)) for p in ROLES}) == len(ROLES)
-    assert "Purchasing" in text(render("overview", "buyer"))
+    assert "Procurement" in text(render("overview", "finance"))
 
 
 def test_product_lookup_shows_every_fact_to_every_profile(results):
@@ -174,17 +188,185 @@ def test_product_lookup_shows_every_fact_to_every_profile(results):
 def test_profile_pages_and_fact_groups_exist():
     from dashboard.profiles import PROFILES
     assert set(PROFILES) == set(ROLES)
-    everything = set(PROFILES["operations"].pages)
-    assert all(set(p.pages) <= everything and p.pages[0] == "overview" for p in PROFILES.values())
+    app = (ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
+    assert all(p.pages[0] == "overview" and all(f'"{page}": st.Page(' in app for page in p.pages) for p in PROFILES.values())
 
 
-def test_sales_at_risk_counts_only_products_without_stock(results):
-    df = data.product_details().set_index("productid")
-    assert df["exposed_revenue"].to_dict() == {2: 12.0, 1: 0.0, 3: 0.0}      # 3 units x $4
-    assert df.loc[3, "holding_cost"] == pytest.approx(200)                    # 25% of 800
+def test_holding_cost_is_a_yearly_share_of_the_excess(results):
+    assert data.product_details().set_index("productid").loc[3, "holding_cost"] == pytest.approx(200)      # 25% of 800
 
 
 def test_unrecorded_shelves_are_named_as_such(results):
     places = data.locations().set_index("productid")
     assert places.loc[1, ["shelf", "bin"]].tolist() == ["A", "1"]
     assert places.loc[3, ["shelf", "bin"]].tolist() == ["Not recorded", "–"]
+
+
+# ------------------------------------------------------------------------------- roles
+
+@pytest.mark.parametrize("old, new", [("buyer", "finance"), ("sales", "growth"), ("warehouse", "planner"),
+                                      ("MLOPS", "mlops"), ("nobody", "planner"), (None, "planner")])
+def test_old_and_unknown_role_names_lead_to_a_valid_role(old, new):
+    from config.roles import resolve_role
+    assert resolve_role(old) == new
+
+
+def test_data_validation_is_unavailable_until_a_run_writes_it(results):
+    assert "Appears after the next pipeline run" in text(render("overview", "mlops"))
+    (results / "monitoring" / "validation.json").write_text(json.dumps(
+        {"checks": 38, "passed": 37, "errors": 0, "warnings": 1, "failed": []}))
+    assert "37 of 38" in text(render("overview", "mlops"))
+
+
+# ------------------------------------------------------------------------------- what-if
+
+@pytest.fixture
+def plan(results, monkeypatch):
+    """Two purchased products and one made in-house."""
+    from models import inventory as model
+    path = results.parent / "inventory_dataset.csv"
+    pd.DataFrame({
+        "productid": [1, 2, 3], "name": ["Helmet", "Bottle", "Frame"], "category": ["Accessories"] * 2 + ["Components"],
+        "makeflag": [0, 0, 1], "current_stock": [12.0, 500.0, 10.0], "avg_monthly_demand": [20.0, 5.0, 10.0],
+        "std_monthly_demand": [6.0, 1.0, 3.0], "months_with_demand": [12] * 3, "lead_time_days": [15.0] * 3,
+        "standardcost": [10.0] * 3, "finishedgoodsflag": [1] * 3, "is_active": [1] * 3, "reorderpoint": [10] * 3}).to_csv(path, index=False)
+    monkeypatch.setattr(model, "INVENTORY_DATASET", path)
+    monkeypatch.setattr(model, "FORECAST_PATH", results / "none.csv")
+    return model
+
+
+def test_what_if_defaults_are_the_current_plan(plan):
+    assert (plan.what_if()["order_change"] == 0).all()
+
+
+def test_vendor_delay_raises_reorder_points_of_purchased_products_only(plan):
+    r = plan.what_if(vendor_delay_days=30).set_index("productid")
+    assert r.loc[1, "new_reorder_point"] > r.loc[1, "reorder_point"]
+    assert r.loc[3, "new_reorder_point"] == r.loc[3, "reorder_point"]
+
+
+def test_a_higher_service_level_needs_more_safety_stock(plan):
+    r = plan.what_if(service_level=0.99)
+    assert (r["new_safety_stock"] >= r["safety_stock"]).all() and r["new_safety_stock"].sum() > r["safety_stock"].sum()
+
+
+@pytest.mark.parametrize("bad", [{"service_level": 1.0}, {"service_level": 0.5}, {"vendor_delay_days": -1}, {"vendor_delay_days": 365}])
+def test_what_if_rejects_impossible_values(plan, bad):
+    with pytest.raises(ValueError):
+        plan.what_if(**bad)
+
+
+def test_what_if_page_reacts_to_the_sliders(plan):
+    app = render("what_if", module="workflows")
+    assert not app.exception and "This is the current plan" in app.info[0].value
+    app.slider(key="whatif_delay").set_value(60).run()
+    assert not app.exception and not app.error and not app.info
+
+
+# ------------------------------------------------------------------------------- decisions
+
+@pytest.fixture
+def decision_log(monkeypatch):
+    """The decision log in memory, with the same rule: the latest entry per item counts."""
+    rows = []
+
+    def record(kind, action, items, who, note="", results_at=None):
+        if not who.strip():
+            raise ValueError("a name is required")
+        for i in items:
+            rows.insert(0, dict(decisionid=len(rows), kind=kind, itemid=i["id"], itemname=i["name"], action=action,
+                                quantity=i.get("quantity"), note=note, decidedby=who, decidedat=pd.Timestamp.now(tz="UTC"),
+                                resultsat=results_at, basis=i.get("basis", {})))
+        return len(items)
+
+    def history(kind=None, limit=1000):
+        return pd.DataFrame([r for r in rows if kind in (None, r["kind"])], columns=decisions.COLUMNS)
+
+    def current(kind):
+        latest = history(kind).drop_duplicates("itemid")
+        return latest[latest["action"] != "withdrawn"]
+    for name, function in {"record": record, "history": history, "current": current}.items():
+        monkeypatch.setattr(decisions, name, function)
+    return rows
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_decisions_page_explains_a_missing_database(results, role):
+    app = render("decisions", role, "workflows")
+    assert not app.exception and "PostgreSQL" in app.warning[0].value
+
+
+def test_approve_and_undo_an_order(results, decision_log):
+    app = render("decisions", "planner", "workflows")
+    app.multiselect(key="reorder_items").set_value([1]).run()
+    app.number_input(key="reorder_quantity_1").set_value(15)
+    app.text_input(key="reorder_who").set_value("Reem")
+    app.button(key="FormSubmitter:reorder_form-Save decision").click().run()
+    assert not app.exception and "1 decision(s) saved" in app.toast[0].value
+    entry = decision_log[0]
+    assert (entry["itemid"], entry["action"], entry["quantity"], entry["decidedby"]) == (1, "approved", 15, "Reem")
+    assert entry["basis"]["quantity"] == 20                                   # what was recommended is kept
+    app.multiselect(key="reorder_undo").set_value([1])
+    app.button(key="reorder_undo_button").click().run()
+    assert [r["action"] for r in decision_log] == ["withdrawn", "approved"]
+
+
+def test_a_decision_needs_a_name(results, decision_log):
+    app = render("decisions", "growth", "workflows")
+    app.multiselect(key="retention_items").set_value([200]).run()
+    app.button(key="FormSubmitter:retention_form-Save decision").click().run()
+    assert "name is required" in app.error[0].value and not decision_log
+
+
+def test_deciding_many_items_at_once_needs_a_confirmation(results, decision_log, monkeypatch):
+    from dashboard import workflows
+    monkeypatch.setattr(workflows, "BULK", 1)
+    app = render("decisions", "planner", "workflows")
+    app.multiselect(key="reorder_items").set_value([1, 2]).run()
+    app.text_input(key="reorder_who").set_value("Reem")
+    app.button(key="FormSubmitter:reorder_form-Save decision").click().run()
+    assert "confirm" in app.error[0].value and not decision_log
+    app.checkbox(key="reorder_bulk_2").check()
+    app.button(key="FormSubmitter:reorder_form-Save decision").click().run()
+    assert len(decision_log) == 2
+
+
+# ------------------------------------------------------------------------------- assistant
+
+def test_answers_come_from_the_results_and_name_their_source(results):
+    ask = LocalAssistant().answer
+    first = ask("What should I order first?", "planner")
+    assert "2 products need an order" in first.text and "Bottle" in first.text and first.source == "inventory_recommendations.csv"
+    assert "12 units of Helmet" in ask("forecast for product 1", "planner").text
+    assert "at risk of leaving" in ask("Is customer 200 at risk?", "growth").text
+    assert "no orders" in ask("Is customer 999 at risk?", "growth").text
+
+
+def test_unknown_questions_and_items_are_admitted_not_guessed(results):
+    ask = LocalAssistant().answer
+    for question in ("Why did the CEO resign?", "", "x" * 5000, "'; DROP TABLE ai.decision; --"):
+        assert not ask(question, "planner").understood
+    assert "no product 777" in ask("forecast for product 777", "planner").text
+
+
+def test_answers_stay_within_the_role(results):
+    refused = LocalAssistant().answer("Which customers are at risk?", "finance")
+    assert not refused.understood and "Account & Growth Manager" in refused.text and "200" not in refused.text
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_every_example_question_is_answered(results, role):
+    (results / "monitoring" / "validation.json").write_text(json.dumps(
+        {"checks": 38, "passed": 37, "errors": 0, "warnings": 1, "failed": []}))
+    for question in LocalAssistant().examples(role):
+        answer = LocalAssistant().answer(question, role)
+        assert answer.understood and answer.source, question
+
+
+def test_ask_page_answers_a_typed_question(results):
+    app = render("ask", "planner", "workflows")
+    app.text_input(key="ask_planner_text").set_value("How much money is tied up in excess stock?")
+    app.button(key="FormSubmitter:ask_planner_form-Ask").click().run()
+    assert not app.exception and "\\$800" in text(app)
+    app.selectbox(key="ask_planner_example").set_value("What should I order first?").run()
+    assert not app.exception and "need an order" in text(app)

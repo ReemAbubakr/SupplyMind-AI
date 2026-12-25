@@ -38,6 +38,7 @@ STAGES = [
     ("segmentation", "Segment customers", "models.segmentation"),
     ("recommendation", "Build product recommendations", "models.recommendation"),
     ("monitor", "Check model health", "models.monitoring"),
+    ("summary", "Write the metrics summary", "scripts.build_metrics_summary"),
     ("load_db", "Write results to the ai schema", "scripts.load_ai_results"),
 ]
 

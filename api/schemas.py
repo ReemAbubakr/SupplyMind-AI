@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from enum import Enum
+
 from pydantic import BaseModel, Field
 
 
@@ -118,6 +120,65 @@ class ChurnResponse(BaseModel):
 
 class ModelsResponse(BaseModel):
     models: list[ModelInfo]
+
+
+class Role(str, Enum):
+    planner = "planner"
+    finance = "finance"
+    growth = "growth"
+    mlops = "mlops"
+
+
+class RoleInfo(BaseModel):
+    role: Role
+    label: str
+
+
+class RoleMetric(BaseModel):
+    key: str
+    label: str
+    value: float | int | str | None = Field(description="null when the pipeline did not produce it")
+    unit: str | None = None
+
+
+class RoleSummary(BaseModel):
+    role: Role
+    label: str
+    results_updated: str | None
+    metrics: list[RoleMetric]
+    items_title: str
+    items: list[dict] = Field(description="the role's most important items first; the fields depend on the role")
+
+
+class WhatIfRequest(BaseModel):
+    service_level: float | None = Field(default=None, ge=0.80, le=0.995,
+                                        description="target share of cycles without a stockout; null = current setting")
+    vendor_delay_days: int = Field(default=0, ge=0, le=90, description="extra days for purchased products")
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+class WhatIfTotals(BaseModel):
+    products_to_order: int
+    order_value: float
+    safety_stock_units: float
+
+
+class WhatIfChange(BaseModel):
+    product_id: int
+    product_name: str
+    status: str
+    new_status: str
+    recommended_order: int
+    new_recommended_order: int
+    new_order_value: float
+
+
+class WhatIfResponse(BaseModel):
+    model: ModelInfo
+    current: WhatIfTotals
+    scenario: WhatIfTotals
+    changed_products: int
+    changes: list[WhatIfChange]
 
 
 class Health(BaseModel):

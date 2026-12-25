@@ -62,9 +62,8 @@ def results_version() -> float | None:
 
 def results_finished_at() -> str | None:
     """'1 Dec 2026, 15:51', or None when no run has finished (or the file is being rewritten)."""
-    try:
-        finished = pd.Timestamp(json.loads(STATE_FILE.read_text())["finished_at"])
-    except (FileNotFoundError, KeyError, ValueError):
+    finished = results_time()
+    if finished is None:
         return None
     return f"{finished.day} {finished:%b %Y, %H:%M}"
 
@@ -124,7 +123,7 @@ def inventory() -> pd.DataFrame:
 
 def product_details() -> pd.DataFrame:
     """Every stocked or sold product with its price, margin and observed lead-time facts."""
-    extra = products()[["productid", "productnumber", "listprice", "margin", "avg_unit_price", "total_revenue", "makeflag"]]
+    extra = products()[["productid", "productnumber", "listprice", "margin", "total_revenue", "makeflag"]]
     df = inventory().merge(extra, on="productid", how="left")
     path = PROCESSED_DIR / "lead_times.csv"
     if path.exists():
@@ -132,9 +131,6 @@ def product_details() -> pd.DataFrame:
     else:
         df[["late_share", "vendors"]] = float("nan")
     df["source"] = df["makeflag"].map({1: "Made in-house", 0: "Purchased"}).fillna("Unknown")
-    # what the unsellable demand of next month is worth, at the average price paid so far
-    df["exposed_revenue"] = (df["forecast_demand"] * df["avg_unit_price"]).where(
-        df["status"].isin(["Stockout Risk"]) & (df["current_stock"] <= 0), 0.0).fillna(0.0)
     df["holding_cost"] = df["excess_value"] * HOLDING_COST_RATE
     return df
 
@@ -170,12 +166,48 @@ def inventory_summary(inv: pd.DataFrame, alert_list: pd.DataFrame) -> dict:
     }
 
 
+def what_if(service_level: float | None, vendor_delay_days: int) -> pd.DataFrame:
+    """The current plan next to a scenario, recalculated with the pipeline's own inventory logic."""
+    from models import inventory as model      # loaded only when the page is used
+    if not model.INVENTORY_DATASET.exists():
+        raise MissingResults(model.INVENTORY_DATASET.name)
+    return model.what_if(service_level, vendor_delay_days)
+
+
+# ---------------------------------------------------------------------------------------------
+# Decisions (PostgreSQL, ai.decision)
+# ---------------------------------------------------------------------------------------------
+
+@st.cache_data(ttl=30, show_spinner="Loading decisions…")
+def decisions(kind: str | None) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """(standing decisions, full history), or None when the database cannot be reached. Checked again after 30 s."""
+    from database import decisions as log
+    try:
+        everything = log.history(kind)
+        return (log.current(kind) if kind else everything.iloc[:0]), everything
+    except log.DecisionsUnavailable:
+        return None
+
+
+def results_time() -> pd.Timestamp | None:
+    try:
+        return pd.Timestamp(json.loads(STATE_FILE.read_text())["finished_at"])
+    except (FileNotFoundError, KeyError, ValueError):
+        return None
+
+
 # ---------------------------------------------------------------------------------------------
 # Model health
 # ---------------------------------------------------------------------------------------------
 
 def health() -> dict:
     path = OUTPUT_DIR / "monitoring" / "health.json"
+    return _read_json(path, _modified(path))
+
+
+def validation() -> dict:
+    """Summary of the data validation, written by scripts/validate_data.py."""
+    path = OUTPUT_DIR / "monitoring" / "validation.json"
     return _read_json(path, _modified(path))
 
 

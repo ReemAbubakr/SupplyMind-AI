@@ -4,7 +4,7 @@ SupplyMind-AI dashboard.
     streamlit run dashboard/app.py
 
 Reads the CSV/JSON files written by run_pipeline.py; no database connection is needed.
-Pages: views.py · role views: profiles.py · data access: data.py · shared components: components.py · charts: theme.py
+Pages: views.py, workflows.py · roles: profiles.py · data access: data.py · shared components: components.py · charts: theme.py
 """
 
 import sys
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dashboard import data, profiles, views  # noqa: E402
+from dashboard import data, profiles, views, workflows  # noqa: E402
 
 st.set_page_config(page_title="SupplyMind-AI", page_icon=":material/inventory_2:", layout="wide")
 st.html(f"<style>{(Path(__file__).parent / 'style.css').read_text(encoding='utf-8')}</style>")
@@ -26,6 +26,9 @@ PAGES = {
     "demand": st.Page(views.demand, title="Demand forecast", icon=":material/trending_up:", url_path="demand"),
     "inventory": st.Page(views.inventory, title="Inventory", icon=":material/inventory_2:", url_path="inventory"),
     "product": st.Page(views.product, title="Product lookup", icon=":material/search:", url_path="product"),
+    "decisions": st.Page(workflows.decisions, title="Decisions", icon=":material/fact_check:", url_path="decisions"),
+    "what-if": st.Page(workflows.what_if, title="What-if", icon=":material/tune:", url_path="what-if"),
+    "ask": st.Page(workflows.ask, title="Ask the data", icon=":material/question_answer:", url_path="ask"),
     "customers": st.Page(views.customers, title="Customers", icon=":material/groups:", url_path="customers"),
     "recommendations": st.Page(views.recommendations, title="Recommendations", icon=":material/sell:",
                                url_path="recommendations"),

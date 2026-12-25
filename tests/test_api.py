@@ -121,3 +121,41 @@ def test_health_survives_a_half_written_state_file(tmp_path, monkeypatch):
     state.write_text("{")
     monkeypatch.setattr(main, "STATE_FILE", state)
     assert TestClient(main.app).get("/api/v1/health").json() == {"status": "no results yet", "results_updated": None}
+
+
+# ---------------------------------------------------------------- roles and what-if
+
+@pytest.fixture
+def full_client(client, monkeypatch):
+    """The columns the role summaries need on top of the basic fixture."""
+    monkeypatch.setattr(store, "inventory", store.inventory.assign(excess_units=3.0, excess_value=30.0, lead_time_source="vendor"))
+    return client
+
+
+@pytest.mark.parametrize("role", ["planner", "finance", "growth", "mlops"])
+def test_every_role_has_a_summary(full_client, role):
+    body = full_client.get(f"/api/v1/roles/{role}/summary").json()
+    assert body["role"] == role and body["metrics"] and body["items_title"]
+    assert [r["role"] for r in full_client.get("/api/v1/roles").json()] == ["planner", "finance", "growth", "mlops"]
+
+
+def test_a_role_summary_holds_only_that_role(full_client):
+    planner = full_client.get("/api/v1/roles/planner/summary").text
+    growth = full_client.get("/api/v1/roles/growth/summary").text
+    assert "customer" not in planner and "order_value" not in planner
+    assert "product" not in growth and "customer_id" in growth
+
+
+def test_unknown_role_and_limit_are_422(full_client):
+    assert full_client.get("/api/v1/roles/ceo/summary").status_code == 422
+    assert full_client.get("/api/v1/roles/planner/summary", params={"limit": 0}).status_code == 422
+
+
+def test_what_if_validates_input_and_reports_missing_data(client, monkeypatch):
+    for bad in ({"service_level": 1.0}, {"service_level": 0.1}, {"vendor_delay_days": -5}, {"vendor_delay_days": 1000}):
+        assert client.post("/api/v1/inventory/what-if", json=bad).status_code == 422
+
+    def missing(*_):
+        raise FileNotFoundError("inventory_dataset.csv")
+    monkeypatch.setattr(main, "what_if", missing)
+    assert client.post("/api/v1/inventory/what-if", json={}).status_code == 503

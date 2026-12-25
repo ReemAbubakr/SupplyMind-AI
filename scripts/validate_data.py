@@ -1,5 +1,5 @@
 """
-Validate the processed datasets and write reports/data_validation.md.
+Validate the processed datasets and write reports/data_validation.md and outputs/monitoring/validation.json.
 
 Checks:
     - required columns are present and not null
@@ -12,11 +12,13 @@ ERROR checks stop the pipeline (exit code 1); WARN checks are reported only.
     python -m scripts.validate_data
 """
 
+import json
 import sys
+from datetime import datetime
 
 import pandas as pd
 
-from config.config import PROCESSED_DIR, REPORTS_DIR
+from config.config import OUTPUT_DIR, PROCESSED_DIR, REPORTS_DIR
 
 REQUIRED = {
     "products": ["productid", "name", "standardcost", "listprice"],
@@ -127,9 +129,22 @@ def write_report(results: list[dict]) -> None:
     (REPORTS_DIR / "data_validation.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def write_summary(results: list[dict]) -> None:
+    """The same results for the dashboard, the API and the metrics summary."""
+    failed = [r for r in results if r["status"] == "FAIL"]
+    path = OUTPUT_DIR / "monitoring" / "validation.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "run_at": datetime.now().isoformat(timespec="seconds"), "checks": len(results), "passed": len(results) - len(failed),
+        "errors": sum(r["level"] == "ERROR" for r in failed), "warnings": sum(r["level"] == "WARN" for r in failed),
+        "failed": failed,
+    }, indent=2), encoding="utf-8")
+
+
 def main() -> int:
     results = run_checks(load_all())
     write_report(results)
+    write_summary(results)
 
     for r in results:
         if r["status"] == "FAIL":

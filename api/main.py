@@ -21,9 +21,13 @@ from fastapi.responses import JSONResponse
 from api.schemas import (
     Alert, AlertsResponse, BatchForecastRequest, BatchForecastResponse, ChurnResponse, ChurnRisk, Forecast,
     ForecastResponse, Health, InventoryRecommendation, InventoryResponse, ModelInfo, ModelsResponse,
-    Recommendation, RecommendationRequest, RecommendationResponse,
+    Recommendation, RecommendationRequest, RecommendationResponse, Role, RoleInfo,
+    RoleSummary, WhatIfChange, WhatIfRequest, WhatIfResponse, WhatIfTotals,
 )
+from api.roles import role_summary
 from api.store import MODULES, STATE_FILE, NotReady, store
+from config.roles import ROLES
+from models.inventory import what_if
 from models.recommendation import recent_context
 from models.segmentation import AT_RISK_THRESHOLD
 
@@ -142,6 +146,45 @@ def inventory_alerts(severity: str | None = Query(default=None, pattern="^(Criti
                    order_value=float(a.order_value), excess_value=float(a.excess_value))
              for a in alerts.head(limit).itertuples()]
     return AlertsResponse(model=ModelInfo(**store.model_info("inventory")), count=int(len(alerts)), alerts=items)
+
+
+@app.post(f"{PREFIX}/inventory/what-if", response_model=WhatIfResponse, tags=["inventory"])
+def inventory_what_if(request: WhatIfRequest):
+    """Recalculate the order plan for another service level or a vendor delay. Nothing is saved or ordered."""
+    store.ensure_loaded()
+    try:
+        plan = what_if(request.service_level, request.vendor_delay_days)
+    except FileNotFoundError as exc:
+        raise NotReady("missing the inventory dataset") from exc
+
+    def totals(prefix: str) -> WhatIfTotals:
+        return WhatIfTotals(products_to_order=int((plan[f"{prefix}recommended_order"] > 0).sum()),
+                            order_value=round(float(plan[f"{prefix}order_value"].sum()), 2),
+                            safety_stock_units=float(plan.loc[plan["status"] != "Component", f"{prefix}safety_stock"].sum()))
+    changed = plan[plan["order_change"] != 0].sort_values("new_order_value", ascending=False)
+    return WhatIfResponse(
+        model=ModelInfo(**store.model_info("inventory")), current=totals(""), scenario=totals("new_"),
+        changed_products=len(changed),
+        changes=[WhatIfChange(product_id=int(r.productid), product_name=r.name, status=r.status, new_status=r.new_status,
+                              recommended_order=int(r.recommended_order), new_recommended_order=int(r.new_recommended_order),
+                              new_order_value=round(float(r.new_order_value), 2))
+                 for r in changed.head(request.limit).itertuples(index=False)])
+
+
+# ---------------------------------------------------------------------------------------------
+# Roles: the same results, limited to what one role needs
+# ---------------------------------------------------------------------------------------------
+
+@app.get(f"{PREFIX}/roles", response_model=list[RoleInfo], tags=["roles"])
+def roles():
+    return [RoleInfo(role=key, label=label) for key, label in ROLES.items()]
+
+
+@app.get(f"{PREFIX}/roles/{{role}}/summary", response_model=RoleSummary, tags=["roles"])
+def summary_for_role(role: Role, limit: int = Query(default=10, ge=1, le=100)):
+    """Key figures and most important items for one role. This selects content; it does not control access."""
+    store.ensure_loaded()
+    return role_summary(role.value, limit, health().results_updated)
 
 
 # ---------------------------------------------------------------------------------------------

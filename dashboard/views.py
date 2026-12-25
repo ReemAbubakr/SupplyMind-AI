@@ -10,10 +10,11 @@ from dashboard.components import (
     chart, guarded, kpis, markdown_text, money, next_actions, number, page_header, percent, section, table,
 )
 from dashboard.theme import (
-    FORECAST, INK_2, INVENTORY_STATUS_COLOR, NEUTRAL, PRIMARY, finish_bars, horizontal_bars,
+    FORECAST, INVENTORY_STATUS_COLOR, NEUTRAL, PRIMARY, finish_bars, horizontal_bars,
 )
 
 Number = st.column_config.NumberColumn
+LONG_LEAD_TIME = 30      # days
 SNAPSHOT_NOTE = ("Stock levels are a fixed snapshot in the AdventureWorks sample data: past sales do not reduce them. "
                  "Read stock quantities and values as illustrative.")
 
@@ -65,78 +66,52 @@ def demand_figure(history: pd.DataFrame, fc: pd.DataFrame, interval: bool) -> go
 
 @guarded
 def overview():
-    """The home page of the selected profile."""
-    {"buyer": buyer_home, "warehouse": warehouse_home, "finance": finance_home,
-     "sales": sales_home}.get(profiles.current(), operations_home)()
+    """The home page of the selected role."""
+    {"planner": planner_home, "finance": finance_home, "growth": growth_home, "mlops": mlops_home}[profiles.current()]()
 
 
-def operations_home():
-    page_header("Operations overview", "What needs attention now, and where demand is heading")
-    inv, alerts, fc = data.inventory(), data.alerts(), data.forecast()
-    s = data.inventory_summary(inv, alerts)
-    fc_metrics = data.metrics("forecasting")
-    last_month, next_month = fc["as_of_month"].max(), fc["forecast_month"].max()
-
+def planner_home():
+    page_header("Inventory planning", "What to reorder now, and where the risk is")
+    inv, fc = data.inventory(), data.forecast()
+    s = data.inventory_summary(inv, data.alerts())
+    todo = inv[inv["recommended_order"] > 0]
+    slow = todo[todo["lead_time_days"] >= LONG_LEAD_TIME]
+    backtest = data.metrics("inventory").get("service_level_backtest") or {}
+    met = backtest and backtest["achieved"] >= backtest["target"]
     kpis([
         {"label": "Critical stock alerts", "value": number(s["critical"]),
          "note": f"{s['out_of_stock']} products are out of stock" if s["out_of_stock"] else "None are out of stock",
          "state": "critical" if s["critical"] else "good"},
-        {"label": "Products to order", "value": f"{s['to_order']} of {s['active']}",
-         "note": f"{money(s['order_value'])} at standard cost"},
-        {"label": "Excess stock", "value": money(s["excess_value"]),
-         "note": f"{percent(s['excess_share'])} of stock value"},
-        {"label": f"Forecast for {month(next_month)}", "value": f"{fc['forecast_quantity'].sum():,.0f} units",
-         "note": f"{forecast_change(fc)} vs {month(last_month)}"},
-        {"label": "Forecast error (WAPE)", "value": percent(fc_metrics["test"]["WAPE"], 1),
-         "note": f"{percent(fc_metrics['wape_improvement_vs_naive'])} lower than repeating last month", "state": "good"}
-        if fc_metrics["wape_improvement_vs_naive"] > 0 else
-        {"label": "Forecast error (WAPE)", "value": percent(fc_metrics["test"]["WAPE"], 1),
-         "note": "No better than repeating last month", "state": "warning"},
+        {"label": "Products to order", "value": f"{s['to_order']} of {s['active']}", "note": f"{money(s['order_value'])} at standard cost"},
+        {"label": "Long lead time", "value": number(len(slow)), "note": f"Orders that need {LONG_LEAD_TIME} days or more",
+         "state": "warning" if len(slow) else "good"},
+        {"label": "Service level in backtest", "value": percent(backtest.get("achieved"), 1),
+         "note": f"Target {percent(backtest.get('target'), 1)}", "state": "good" if met else "warning"} if backtest else
+        {"label": "Service level in backtest", "value": "Not available", "note": "Run the forecast first"},
     ])
     st.caption(SNAPSHOT_NOTE)
     health_banner()
+    waiting = undecided("reorder", todo["productid"])
+    actions((waiting, "reorder is waiting for a decision.", "reorders are waiting for a decision.", "decisions"),
+            (undecided("reorder", slow["productid"]), f"of them needs {LONG_LEAD_TIME} days or more to arrive: decide it first.",
+             f"of them need {LONG_LEAD_TIME} days or more to arrive: decide these first.", "decisions"))
 
-    section("Order first", "Critical alerts with the highest order value. The full list is on the Inventory page.")
-    urgent = alerts[alerts["severity"] == "Critical"][["productid"]].merge(inv, on="productid").head(8)
-    if urgent.empty:
-        st.success("No critical stock alerts.", icon=":material/check_circle:")
-    else:
-        table(urgent, {
-            "name": "Product", "status": "Status", "current_stock": Number("In stock", format="%.0f"),
-            "forecast_demand": Number("Forecast per month", format="%.0f"),
-            "reorder_point": Number("Reorder point", format="%.0f"),
-            "recommended_order": Number("Order quantity", format="%d"),
-            "order_value": Number("Order value", format="$%,.0f"),
-        }, key="overview_urgent")
+    section("Reorder first", "Highest priority, then highest order value. The full list is on the Inventory page.")
+    table(todo.head(10), {
+        "name": "Product", "status": "Status", "recommended_order": Number("Order quantity", format="%d"),
+        "current_stock": Number("In stock", format="%.0f"), "safety_stock": Number("Safety stock", format="%.0f"),
+        "reorder_point": Number("Reorder point", format="%.0f"), "lead_time_days": Number("Lead time (days)", format="%.0f"),
+        "forecast_demand": Number("Forecast per month", format="%.0f"),
+    }, key="planner_orders")
 
     left, right = st.columns([3, 2])
     with left:
         history = data.demand_history().groupby("month", as_index=False)["quantity_sold"].sum().rename(
             columns={"quantity_sold": "units"})
         chart(demand_figure(history, fc, interval=False), "Total demand and next-month forecast",
-              f"Complete months only, up to {month(last_month)}")
+              f"Complete months only, up to {month(fc['as_of_month'].max())}")
     with right:
         chart(status_figure(inv, 320), "Stock position", f"{s['active']} products currently sold, by status")
-
-    left, right = st.columns([3, 2])
-    with left:
-        revenue = data.monthly_revenue(last_month)
-        fig = go.Figure()
-        for complete, name, color in ((True, "Complete month", PRIMARY), (False, "Partial month", NEUTRAL)):
-            part = revenue[revenue["complete"] == complete]
-            fig.add_trace(go.Bar(x=part["month"], y=part["sales"], name=name, marker_color=color,
-                                 customdata=part["orders"],
-                                 hovertemplate="%{x|%B %Y}<br>$%{y:,.0f}<br>%{customdata:,} orders<extra></extra>"))
-        fig.update_layout(height=320, bargap=0.25)
-        fig.update_yaxes(title_text="Revenue", tickprefix="$", tickformat="~s")
-        chart(fig, "Revenue by month",
-              "By order date. Reseller orders arrive in month-end batches, so single months swing.")
-    with right:
-        terr = data.territories()
-        growth = [f"{r.name_}: ${r.revenue:,.0f}<br>{r.customers:,} customers, {r.orders:,} orders"
-                  for r in terr.rename(columns={"name": "name_"}).itertuples()]
-        fig = go.Figure(horizontal_bars(terr["name"], terr["revenue"], terr["revenue"].map(money), hover=growth))
-        chart(finish_bars(fig, len(terr), height=320), "Revenue by territory", "All periods in the data")
 
 
 def status_figure(inv: pd.DataFrame, height: int) -> go.Figure:
@@ -160,141 +135,91 @@ def actions(*items) -> None:
     next_actions([(f"{n:,}", one if n == 1 else many, page) for n, one, many, page in items if n])
 
 
-def buyer_home():
-    page_header("Purchasing", "What to order next, and how long it takes to arrive")
-    df = data.product_details()
-    todo = df[df["recommended_order"] > 0]
-    out = todo[todo["current_stock"] <= 0]
-    slow = todo[todo["lead_time_days"] >= 30]
-    kpis([
-        {"label": "Products to order", "value": number(len(todo)), "note": f"{len(out)} are out of stock",
-         "state": "critical" if len(out) else "good"},
-        {"label": "Order value", "value": money(todo["order_value"].sum()), "note": "At standard cost"},
-        {"label": "Typical lead time", "value": f"{number(todo['lead_time_days'].median())} days" if len(todo) else "–",
-         "note": "Median of the products to order"},
-        {"label": "Lead time of 30 days or more", "value": number(len(slow)), "note": "Order these early"},
-    ])
-    st.caption(SNAPSHOT_NOTE)
-    actions((len(out), "product is out of stock and still selling: order it first.",
-             "products are out of stock and still selling: order these first.", "inventory"),
-            (len(slow), "order needs 30 days or more to arrive.", "orders need 30 days or more to arrive.", "inventory"))
-    section("Order list", "High priority first, then by order value.")
-    table(todo, {
-        "name": "Product", "source": "Source", "priority": "Priority",
-        "recommended_order": Number("Order quantity", format="%d"), "order_value": Number("Order value", format="$%,.0f"),
-        "lead_time_days": Number("Lead time (days)", format="%.0f"), "current_stock": Number("In stock", format="%.0f"),
-        "forecast_demand": Number("Forecast per month", format="%.0f"),
-    }, key="buyer_orders", download="order_list.csv", height=420)
-    left, right = st.columns(2)
-    with left:
-        chart(value_bars(todo.groupby("category")["order_value"].sum()), "Order value by category", "Recommended orders at standard cost")
-    with right:
-        chart(value_bars(todo.groupby("source")["order_value"].sum()), "Order value by source",
-              "In-house products need a production order, not a purchase order.")
-
-
-def warehouse_home():
-    page_header("Warehouse", "What is running out, and what is taking up space")
-    df, places = data.inventory(), data.locations()
-    low = df[(df["recommended_order"] > 0) & (df["current_stock"] > 0)]
-    out = df[(df["recommended_order"] > 0) & (df["current_stock"] <= 0)]
-    clear = places[places["status"].isin(["Discontinued", "Dead Stock"]) & (places["quantity"] > 0)]
-    kpis([
-        {"label": "Low on the shelf", "value": f"{len(low)} products", "note": "Still in stock, below reorder point",
-         "state": "warning" if len(low) else "good"},
-        {"label": "Out of stock", "value": f"{len(out)} products", "note": "Nothing to pick",
-         "state": "critical" if len(out) else "good"},
-        {"label": "Units to clear", "value": number(clear["quantity"].sum()),
-         "note": f"{clear['productid'].nunique()} products no longer selling"},
-        {"label": "Storage areas in use", "value": number(places.loc[places["quantity"] > 0, "location_name"].nunique()),
-         "note": f"{number(places['quantity'].sum())} units in total"},
-    ])
-    st.caption(SNAPSHOT_NOTE)
-    actions((len(low), "product is running low: check the shelf count.",
-             "products are running low: check the shelf counts.", "inventory"),
-            (clear["productid"].nunique(), "product no longer sells and still takes up space.",
-             "products no longer sell and still take up space.", "inventory"))
-
-    section("Find it on the shelf", "Search with the magnifier at the top right of the table.")
-    lists = {"Running low": places[places["productid"].isin(low["productid"])],
-             "To clear": clear.sort_values("quantity", ascending=False), "Everything": places}
-    choice = st.segmented_control("Show", list(lists), default="Running low", key="warehouse_list") or "Everything"
-    table(lists[choice], {
-        "productid": Number("ID", format="%d"), "name": "Product", "location_name": "Area", "shelf": "Shelf",
-        "bin": "Bin", "quantity": Number("Units", format="%d"), "status": "Status",
-    }, key="warehouse_table", download="shelf_list.csv", height=420)
-    left, right = st.columns(2)
-    with left:
-        chart(value_bars(places.groupby("location_name")["quantity"].sum(), number), "Units by storage area", "The eight largest areas")
-    with right:
-        chart(value_bars(clear.groupby("location_name")["quantity"].sum(), number), "Units to clear by storage area",
-              "Discontinued or no sales in 12 months")
+def undecided(kind: str, items: pd.Series) -> int:
+    """Recommendations without a standing decision; 0 when the decision log cannot be read."""
+    found = data.decisions(kind)
+    return 0 if found is None else int((~items.isin(found[0]["itemid"])).sum())
 
 
 def finance_home():
-    page_header("Finance", "Cash held in stock, and cash needed for orders")
+    page_header("Procurement & finance", "Cash needed for orders, and cash held in stock")
     df = data.product_details()
     s = data.inventory_summary(df, data.alerts())
+    todo = df[df["recommended_order"] > 0]
+    bought = todo[todo["source"] == "Purchased"]
     excess = df[df["excess_value"] > 0].sort_values("excess_value", ascending=False)
     ended = excess[excess["status"] == "Discontinued"]
     kpis([
-        {"label": "Stock value", "value": money(s["stock_value"]), "note": "At standard cost"},
+        {"label": "Order spend", "value": money(s["order_value"]), "note": f"{len(todo)} products, at standard cost"},
+        {"label": "Of this, from vendors", "value": money(bought["order_value"].sum()),
+         "note": f"{len(bought)} products; the rest is made in-house"},
+        {"label": "Vendor lead time", "value": f"{number(bought['lead_time_days'].median())} days" if len(bought) else "Not available",
+         "note": "Median of the vendor orders"},
         {"label": "Excess stock", "value": money(s["excess_value"]), "note": f"{percent(s['excess_share'])} of stock value",
          "state": "warning" if s["excess_value"] else "good"},
         {"label": "Yearly cost of the excess", "value": money(excess["holding_cost"].sum()),
          "note": f"Assumes {HOLDING_COST_RATE:.0%} holding cost a year"},
-        {"label": "Cash needed for orders", "value": money(s["order_value"]), "note": f"{s['to_order']} products"},
     ])
     st.caption(SNAPSHOT_NOTE)
-    actions((len(ended), "discontinued product still holds stock value: consider clearance.",
-             f"discontinued products still hold {money(ended['excess_value'].sum())}: consider clearance.", "inventory"),
-            (s["to_order"], "order is waiting for budget.", f"recommended orders need {money(s['order_value'])}.", "inventory"))
+    waiting = undecided("reorder", todo["productid"])
+    actions((waiting, "reorder is waiting for a decision.", "reorders are waiting for a decision.", "decisions"),
+            (len(ended), "discontinued product still holds stock value: consider clearance.",
+             f"discontinued products still hold {money(ended['excess_value'].sum())}: consider clearance.", "inventory"))
+
+    section("Vendor orders by lead time", "The longest wait first. Vendor names are not part of the extracted data.")
+    table(bought.sort_values(["lead_time_days", "order_value"], ascending=False), {
+        "name": "Product", "lead_time_days": Number("Lead time (days)", format="%.0f"),
+        "recommended_order": Number("Order quantity", format="%d"), "order_value": Number("Order value", format="$%,.0f"),
+        "priority": "Priority", "vendors": Number("Vendors on file", format="%d"),
+    }, key="finance_vendor", download="vendor_orders.csv", height=320)
     left, right = st.columns(2)
     with left:
-        chart(value_bars(df.groupby("status")["stock_value"].sum()), "Stock value by status")
+        chart(value_bars(todo.groupby("category")["order_value"].sum()), "Order spend by category", "Recommended orders at standard cost")
     with right:
-        chart(value_bars(excess.groupby("category")["excess_value"].sum()), "Excess stock by category")
-    section("Largest excess positions")
+        chart(value_bars(excess.groupby("status")["excess_value"].sum()), "Excess stock by status", "Value above target level")
+    section("Slow-moving and excess stock", "Largest value first.")
     table(excess, {
         "name": "Product", "category": "Category", "status": "Status", "excess_units": Number("Excess units", format="%.0f"),
         "excess_value": Number("Excess value", format="$%,.0f"), "holding_cost": Number("Cost per year", format="$%,.0f"),
-        "standardcost": Number("Unit cost", format="$%,.2f"), "listprice": Number("List price", format="$%,.2f"),
+        "months_of_cover": Number("Months of stock", format="%.1f", help="Empty when nothing is being sold."),
     }, key="finance_excess", download="excess_stock.csv", height=420)
 
 
-def sales_home():
-    page_header("Sales", "What you cannot sell right now, and who to call")
-    df, fc = data.product_details(), data.forecast()
+def growth_home():
+    page_header("Accounts & growth", "Which accounts need attention, and what to offer")
     people = data.output("segmentation", "customer_segments.csv")
-    at_risk = people[people["churn_risk"] >= AT_RISK]
-    missing = df[df["exposed_revenue"] > 0].sort_values("exposed_revenue", ascending=False)
-    growing = fc[fc["change"] > 0]
+    profiles_ = data.output("segmentation", "segment_profiles.csv").sort_values("revenue_share", ascending=False)
+    stores = people[people["customer_type"] == "Store"]
+    risky = stores[stores["churn_risk"] >= AT_RISK].sort_values("lifetime_value", ascending=False)
+    top = profiles_.iloc[0]
     kpis([
-        {"label": "Sales at risk next month", "value": money(missing["exposed_revenue"].sum()),
-         "note": f"{len(missing)} products out of stock", "state": "critical" if len(missing) else "good"},
-        {"label": f"Forecast for {month(fc['forecast_month'].max())}", "value": f"{fc['forecast_quantity'].sum():,.0f} units",
-         "note": f"{forecast_change(fc)} vs {month(fc['as_of_month'].max())}"},
-        {"label": "Products expected to grow", "value": f"{len(growing)} of {len(fc)}", "note": "Compared with last month"},
-        {"label": "Customers at risk", "value": number(len(at_risk)),
-         "note": f"{money(at_risk['lifetime_value'].sum())} past revenue", "state": "warning" if len(at_risk) else "good"},
+        {"label": "Stores at risk", "value": f"{len(risky)} of {len(stores)}", "note": f"Risk score of {percent(AT_RISK)} or higher",
+         "state": "warning" if len(risky) else "good"},
+        {"label": "Past revenue of these stores", "value": money(risky["lifetime_value"].sum()),
+         "note": f"{percent(risky['lifetime_value'].sum() / people['lifetime_value'].sum())} of all revenue"},
+        {"label": "Largest revenue segment", "value": percent(top["revenue_share"]), "note": f"{top['segment']}: {top['customers']:,} customers"},
+        {"label": "Individuals at risk", "value": number((people["churn_risk"] >= AT_RISK).sum() - len(risky)),
+         "note": "Scores for individuals are less certain"},
     ])
-    st.caption(SNAPSHOT_NOTE + " Sales at risk = forecast demand × average past price of products with no stock.")
-    actions((len(at_risk), "valuable customer may stop ordering: call first.",
-             "customers may stop ordering: call the largest first.", "customers"),
-            (len(missing), "product is out of stock: offer something else.",
-             "products are out of stock: check suggestions before you quote.", "recommendations"))
-    section("Out of stock and in demand")
-    table(missing, {
-        "name": "Product", "category": "Category", "forecast_demand": Number("Forecast per month", format="%.0f"),
-        "avg_unit_price": Number("Average price", format="$%,.2f"),
-        "exposed_revenue": Number("Sales at risk", format="$%,.0f"),
-        "lead_time_days": Number("Lead time (days)", format="%.0f"),
-    }, key="sales_missing", download="out_of_stock.csv", height=420)
+    waiting = undecided("retention", risky["customerid"])
+    actions((waiting, "store at risk is not flagged for follow-up yet.", "stores at risk are not flagged for follow-up yet.", "decisions"))
+
+    section("Stores to contact first", "Highest past revenue first.")
+    recs = data.output("recommendation", "customer_recommendations.csv")
+    recs = recs[recs["customerid"].isin(risky["customerid"]) & (recs["rank"] <= 3)].sort_values("rank")
+    offers = recs.groupby("customerid")["recommended_name"].agg("; ".join)
+    table(risky.assign(offer=risky["customerid"].map(offers)).head(25), {
+        "customerid": Number("Customer ID", format="%d"), "lifetime_value": Number("Past revenue", format="$%,.0f"),
+        "frequency": Number("Orders", format="%d"), "recency_days": Number("Days since last order", format="%d"),
+        "churn_risk": st.column_config.ProgressColumn("Risk score", min_value=0, max_value=1, format="%.3f"),
+        "offer": st.column_config.TextColumn("Suggested offers", width="large"),
+    }, key="growth_stores", download="stores_at_risk.csv", height=420)
     left, right = st.columns(2)
     with left:
-        chart(value_bars(missing.groupby("category")["exposed_revenue"].sum()), "Sales at risk by category", "Next month")
+        chart(value_bars(profiles_.set_index("segment")["revenue_share"], lambda v: f"{v:.1%}"), "Revenue by segment", "Share of all revenue")
     with right:
-        chart(value_bars(data.territories().set_index("name")["revenue"]), "Revenue by territory", "The eight largest, all periods")
+        chart(value_bars(profiles_.set_index("segment")["avg_churn_risk"], lambda v: f"{v:.2f}"), "Average risk score by segment",
+              "Use it to compare segments, not as a probability")
 
 
 def health_banner() -> None:
@@ -442,6 +367,11 @@ def inventory():
         "excess_value": Number("Excess value", format="$%,.0f"),
         "reason": st.column_config.TextColumn("Why", width="large"),
     }, key="inventory_table", download="inventory_actions.csv", height=460)
+    with st.expander("Where it is stored"):
+        places = data.locations()
+        table(places[places["productid"].isin(view["productid"])], {
+            "productid": Number("ID", format="%d"), "name": "Product", "location_name": "Area", "shelf": "Shelf", "bin": "Bin",
+            "quantity": Number("Units", format="%d")}, key="inventory_places", download="storage_places.csv", height=320)
     st.caption(f"{m['components_excluded']} manufacturing components get no recommendation: their demand comes from the "
                f"bill of materials, not from sales orders. The order decision matches AdventureWorks' own reorder "
                f"points for {percent(m['agreement_with_aw_reorder_points'])} of products.")
@@ -453,7 +383,7 @@ def inventory():
 
 @guarded
 def product():
-    page_header("Product lookup", "Everything known about one product, with your profile's facts first")
+    page_header("Product lookup", "Everything known about one product, with your role's facts first")
     df = data.product_details()
     names = df.sort_values("name").set_index("productid")["name"]
     first = int(df.iloc[0]["productid"])        # the most urgent product
@@ -659,20 +589,40 @@ CHECK_STATUS = {"ok": "● OK", "warning": "◆ Needs a look", "n/a": "– Not c
 
 @guarded
 def model_health():
-    page_header("Model health", "Automatic checks after every pipeline run")
-    report = data.health()
+    mlops_home()
+
+
+def mlops_home():
+    page_header("Model and pipeline health", "Is the data valid, are the models still good, and what is running")
+    report, m = data.health(), data.metrics("forecasting")
     checks = pd.DataFrame(report["checks"])
     warnings, passed = int((checks["status"] == "warning").sum()), int((checks["status"] == "ok").sum())
     history, versions = data.metrics_history(), data.model_versions()
+    try:
+        valid = data.validation()
+    except data.MissingResults:
+        valid = None
+    coverage, ran = m["interval_coverage_test"], data.results_time()
 
     kpis([
-        {"label": "Checks passed", "value": f"{passed} of {len(checks)}",
+        {"label": "Last pipeline run", "value": f"{ran:%d %b %Y}" if ran is not None else "Not available",
+         "note": f"{ran:%H:%M}, {len(history)} runs recorded" if ran is not None else "No finished run"},
+        {"label": "Data validation", "value": f"{valid['passed']} of {valid['checks']}",
+         "note": f"Errors: {valid['errors']}, warnings: {valid['warnings']}",
+         "state": "critical" if valid["errors"] else "warning" if valid["warnings"] else "good"} if valid else
+        {"label": "Data validation", "value": "Not available", "note": "Appears after the next pipeline run"},
+        {"label": "Model checks", "value": f"{passed} of {len(checks)}",
          "note": f"{warnings} need a look" if warnings else "No warnings", "state": "warning" if warnings else "good"},
-        {"label": "Pipeline runs recorded", "value": number(len(history)), "note": "Each run retrains every model"},
-        {"label": "Last check", "value": f"{pd.Timestamp(report['run_at']):%d %b %Y}",
-         "note": f"{pd.Timestamp(report['run_at']):%H:%M}"},
+        {"label": "Forecast error (WAPE)", "value": percent(m["test"]["WAPE"], 1),
+         "note": f"{percent(m['naive_test']['WAPE'], 1)} when repeating last month"},
+        {"label": "Forecast range coverage", "value": percent(coverage),
+         "note": "Target 80%", "state": "good" if abs(coverage - .8) <= .1 else "warning"},
     ])
-    section("Checks")
+    if valid and valid["failed"]:
+        section("Data checks that did not pass")
+        table(pd.DataFrame(valid["failed"]), {"level": "Level", "table": "Table", "check": "Check",
+                                               "detail": st.column_config.TextColumn("Detail", width="large")}, key="validation_table")
+    section("Model checks")
     table(checks.assign(check=checks["check"].map(CHECK_NAMES).fillna(checks["check"]),
                         result=checks["status"].map(CHECK_STATUS).fillna(checks["status"])),
           {"check": "Check", "result": "Result", "detail": st.column_config.TextColumn("Detail", width="large")},

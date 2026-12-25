@@ -1,41 +1,44 @@
 """
-Role views: what each profile sees first. A profile changes the order of the pages, the home page and
-the product details. It is a display preference, not a permission: every page stays reachable.
+Role views: what each role sees. A role selects the home page, the menu and the first product facts. It is a
+display preference, not a permission: every page can still be opened under "More pages".
 """
 
 from dataclasses import dataclass
 
 import streamlit as st
 
-DEFAULT = "operations"
+from config.roles import DEFAULT_ROLE, ROLES, resolve_role
 
 
 @dataclass(frozen=True)
 class Profile:
-    label: str
-    pages: tuple[str, ...]      # shown first in the menu; the rest go under "More pages"
+    pages: tuple[str, ...]      # the role's menu; the rest is folded under "More pages"
     facts: tuple[str, ...]      # product detail groups shown first on the Product lookup page
+    decides: str | None         # kind of decision the role works on (database/decisions.py)
 
 
 PROFILES = {
-    "operations": Profile("Operations lead", ("overview", "demand", "inventory", "product", "customers",
-                                              "recommendations", "model-health"), ("stock", "purchasing", "storage", "finance")),
-    "buyer": Profile("Buyer", ("overview", "inventory", "demand", "product"), ("purchasing", "stock")),
-    "warehouse": Profile("Warehouse", ("overview", "product", "inventory"), ("storage", "stock")),
-    "finance": Profile("Finance", ("overview", "inventory", "product", "customers"), ("finance", "stock")),
-    "sales": Profile("Sales", ("overview", "customers", "recommendations", "product", "demand"), ("stock", "finance")),
+    "planner": Profile(("overview", "decisions", "what-if", "inventory", "demand", "product", "ask"),
+                       ("stock", "purchasing", "storage"), "reorder"),
+    "finance": Profile(("overview", "decisions", "what-if", "inventory", "product", "ask"),
+                       ("finance", "purchasing"), "reorder"),
+    "growth": Profile(("overview", "decisions", "customers", "recommendations", "product", "ask"),
+                      ("stock", "finance"), "retention"),
+    "mlops": Profile(("overview", "demand", "ask"), ("stock",), None),
 }
 
 
 def current() -> str:
-    key = st.session_state.get("profile", DEFAULT)
-    return key if key in PROFILES else DEFAULT
+    return resolve_role(st.session_state.get("profile", DEFAULT_ROLE))
 
 
 def switcher() -> None:
-    """The profile menu. ?view=buyer in the address opens the dashboard as that profile."""
+    """
+    The role menu. The choice is kept in the address (?view=finance), so it survives a refresh and can be
+    bookmarked or shared.
+    """
     if "profile" not in st.session_state:
-        wanted = st.query_params.get("view", DEFAULT)
-        st.session_state.profile = wanted if wanted in PROFILES else DEFAULT
-    st.selectbox("View as", list(PROFILES), format_func=lambda k: PROFILES[k].label, key="profile",
-                 help="Changes what you see first. It does not limit access to any page.")
+        st.session_state.profile = resolve_role(st.query_params.get("view", DEFAULT_ROLE))
+    st.selectbox("View as", list(ROLES), format_func=ROLES.get, key="profile",
+                 help="Changes what you see. It does not limit access to any page.")
+    st.query_params["view"] = st.session_state.profile

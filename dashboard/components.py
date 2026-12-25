@@ -92,8 +92,9 @@ def table(df, columns: dict, key: str, download: str | None = None, height: int 
         st.info("Nothing matches these filters. Widen them to see more.", icon=":material/filter_alt_off:")
         return
     view = df[list(columns)].copy()
-    if "status" in view:
-        view["status"] = view["status"].map(STATUS_LABEL).fillna(view["status"])
+    for column in ("status", "new_status"):
+        if column in view:
+            view[column] = view[column].map(STATUS_LABEL).fillna(view[column])
     st.dataframe(view, width="stretch", hide_index=True, column_config=columns, key=key, height=height)
     if download:
         st.download_button("Download as CSV", df[list(columns)].to_csv(index=False).encode("utf-8-sig"), download,
