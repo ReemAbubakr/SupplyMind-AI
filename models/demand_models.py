@@ -3,7 +3,8 @@ Demand models used by the pipeline (models/forecasting.py) and the research lab 
 
     ChannelSplitGBM   production model: next-month units = reseller part + online part.
                       Reseller part: global LightGBM (batch- and cycle-driven demand).
-                      Online part: last month's online units (default) or a second LightGBM.
+                      Online part: last month's online units per day x days in the target month (default),
+                      last month unchanged ("naive"), or a second LightGBM ("gbm").
                       Selected in experiments/ (stages 3-5) on validation origins: the naive
                       online part beat the LightGBM online part (WAPE 0.283 vs 0.295, 95% CI of
                       the difference [-0.018, -0.005]).
@@ -17,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from config.config import FORECAST_LGB_PARAMS, FORECAST_RECENCY_HALF_LIFE, RANDOM_STATE
+from config.config import FORECAST_LGB_PARAMS, FORECAST_ONLINE, FORECAST_RECENCY_HALF_LIFE, RANDOM_STATE
 from scripts.forecasting.demand_features import TARGET, feature_list
 
 # own + lifecycle + product + channel + reseller cycle, plus siblings' due reseller units
@@ -43,13 +44,13 @@ def recency_weights(months: pd.Series, half_life: float | None = FORECAST_RECENC
 
 
 class ChannelSplitGBM:
-    """Reseller units from a global LightGBM + online units (naive or LightGBM)."""
+    """Reseller units from a global LightGBM + online units (last month or LightGBM)."""
 
     def __init__(self, features: list[str] | None = None, params: dict | None = None,
                  objective: str = "poisson", half_life: float | None = FORECAST_RECENCY_HALF_LIFE,
-                 online: str = "naive"):
-        if online not in ("naive", "gbm"):
-            raise ValueError("online must be 'naive' or 'gbm'")
+                 online: str = FORECAST_ONLINE):
+        if online not in ("days", "naive", "gbm"):
+            raise ValueError("online must be 'days', 'naive' or 'gbm'")
         self.online = online
         self.features = list(features or FEATURES)
         self.params = {**FORECAST_LGB_PARAMS, **(params or {})}
@@ -74,8 +75,10 @@ class ChannelSplitGBM:
     def predict_channels(self, rows: pd.DataFrame) -> pd.DataFrame:
         out = pd.DataFrame({c: np.clip(m.predict(rows[self.features]), 0, None) for c, m in self.models_.items()},
                            index=rows.index)
-        if self.online == "naive":
+        if self.online != "gbm":
             out["online"] = rows["o_lag0"].fillna(0).to_numpy(float)
+        if self.online == "days":
+            out["online"] *= (rows["target_month"].dt.days_in_month / rows["month"].dt.days_in_month).to_numpy(float)
         out["total"] = out["reseller"] + out["online"]
         return out
 

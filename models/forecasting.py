@@ -13,9 +13,10 @@ experiments/README.md. In short:
                             its SellEndDate including the months without sales
     model                   ChannelSplitGBM: global LightGBM for reseller units (own, lifecycle,
                             product, channel and reseller-cycle features) + last month's online
-                            units; zero-shot foundation models were tested and not adopted
+                            units per day; zero-shot foundation models were tested and not adopted
     protocol                rolling origins, retrained each month; validation origins choose the
-                            model and calibrate intervals, test origins only report
+                            model, test origins only report
+    intervals               rolling split-conformal, scaled by volume (models/intervals.py)
     comparison              against the BEST simple baseline, not only Naive, plus the v1 models
 
 Outputs (same files and columns as v1, plus new columns)
@@ -38,19 +39,21 @@ import pandas as pd
 from config.config import (
     DEMAND_REBUCKET_RESELLER_DAY1,
     FORECAST_INTERVAL,
+    FORECAST_INTERVAL_ORIGINS,
     FORECAST_LGB_PARAMS,
     FORECAST_RECENCY_HALF_LIFE,
 )
 from models.backtesting import Folds, bootstrap_wape_diff, metrics, run_backtest, segment_table, segments
 from models.demand_models import FEATURES, BASELINES, ChannelSplitGBM, add_channel_targets, channel_split_forecaster
-from models.forecasting_legacy import apply_interval_groups, backtest_forecaster, fit_interval_groups
+from models.forecasting_legacy import backtest_forecaster
+from models.intervals import apply_scaled_interval, fit_safety_sigma, fit_scaled_interval, rolling_intervals
 from models.utils import df_to_markdown, save_metrics, save_model, save_output, write_report
 from scripts.forecasting.demand_features import TARGET, build_features
 from scripts.forecasting.demand_panel import PanelConfig, build_panel, load_products
 
 log = logging.getLogger(__name__)
 
-MODEL_NAME = "LightGBM reseller + naive online"
+MODEL_NAME = "LightGBM reseller + last-month online"
 LEGACY_MODELS = ["HGB-Poisson", "HGB-Poisson-Scaled"]          # v1 candidates (v1 selected HGB-Poisson-Scaled)
 SEGMENT_COLUMNS = ["history", "channel", "demand_class", "volume", "category"]
 
@@ -122,14 +125,17 @@ def main() -> dict:
     ci_baseline = bootstrap_wape_diff(predictions["test"][best_name], predictions["test"][best_baseline])
     ci_v1 = bootstrap_wape_diff(predictions["test"][best_name], predictions["test"][v1_name])
 
-    # --- intervals: split-conformal on validation predictions, per volume group ------------------
-    val_pred = predictions["validation"][best_name].merge(df[["month", "productid", "mean6"]], on=["month", "productid"])
-    train_levels = df.loc[df["month"] < folds.validation[0], "mean6"]
-    calibration = fit_interval_groups(train_levels, val_pred["mean6"], val_pred["actual"], val_pred["prediction"])
-
-    test_pred = predictions["test"][best_name].merge(df[["month", "productid", "mean6", "lag0"]], on=["month", "productid"])
-    test_pred["lower_bound"], test_pred["upper_bound"] = apply_interval_groups(test_pred["prediction"], test_pred["mean6"], calibration)
+    # --- intervals: every test origin is calibrated on the six origins before it --------------------
+    backtest = pd.concat([predictions["validation"][best_name], predictions["test"][best_name]], ignore_index=True)
+    test_pred = rolling_intervals(backtest, folds.test).merge(
+        df[["month", "productid", "mean6", "lag0"]], on=["month", "productid"])
     coverage = float(((test_pred["actual"] >= test_pred["lower_bound"]) & (test_pred["actual"] <= test_pred["upper_bound"])).mean())
+    width = float((test_pred["upper_bound"] - test_pred["lower_bound"]).mean())
+    # the real forecast uses the latest origins with known actuals
+    latest = backtest[backtest["month"].isin(sorted(backtest["month"].unique())[-FORECAST_INTERVAL_ORIGINS:])]
+    calibration = {"method": "rolling conformal, scaled by sqrt(volume)", "origins": FORECAST_INTERVAL_ORIGINS,
+                   **fit_scaled_interval(latest["actual"], latest["prediction"]),
+                   "safety_sigma": fit_safety_sigma(latest["actual"], latest["prediction"])}
     low, high = FORECAST_INTERVAL
 
     test_out = test_pred.rename(columns={"prediction": "prediction_model"})
@@ -138,7 +144,7 @@ def main() -> dict:
     test_out["prediction_best_baseline"] = predictions["test"][best_baseline]["prediction"].to_numpy()
     test_out["prediction_v1"] = predictions["test"][v1_name]["prediction"].to_numpy()
     save_output(test_out[["month", "productid", "actual", "prediction_naive", "prediction_best_baseline", "prediction_v1",
-                          "forecast_month", "prediction_model", "lower_bound", "upper_bound"]],
+                          "forecast_month", "prediction_model", "lower_bound", "upper_bound", "safety_sigma"]],
                 "forecasting", "test_predictions.csv")
 
     # --- error analysis on test (reporting only) ----------------------------------------------------
@@ -169,8 +175,9 @@ def main() -> dict:
         "forecast_online": channels["online"].to_numpy(),
         "history_months": current["age"].to_numpy() + 1,
     })
-    forecast["lower_bound"], forecast["upper_bound"] = apply_interval_groups(
-        forecast["forecast_quantity"], current["mean6"].to_numpy(), calibration)
+    forecast["lower_bound"], forecast["upper_bound"] = apply_scaled_interval(
+        forecast["forecast_quantity"], calibration)
+    forecast["safety_sigma"] = (calibration["safety_sigma"] * np.sqrt(forecast["forecast_quantity"] + 1)).round(3)
     forecast["confidence_score"] = confidence_score(current)
     forecast["model"] = best_name
     forecast = forecast.round({c: 1 for c in ["forecast_quantity", "forecast_reseller", "forecast_online",
@@ -185,7 +192,7 @@ def main() -> dict:
     metadata = {
         "model": best_name, "algorithm_version": 2, "features": FEATURES, "params": FORECAST_LGB_PARAMS,
         "recency_half_life_months": FORECAST_RECENCY_HALF_LIFE, "representation": representation,
-        "trained_until_target_month": str(final.trained_until_.date()), "interval_groups": calibration,
+        "trained_until_target_month": str(final.trained_until_.date()), "interval_calibration": calibration,
         "validation_wape": float(val.loc[best_name, "WAPE"]), "test_wape": float(model_wape),
     }
     if best_name == MODEL_NAME:
@@ -208,7 +215,8 @@ def main() -> dict:
         "wape_diff_vs_v1_ci95": ci_v1,
         "interval": list(FORECAST_INTERVAL),
         "interval_coverage_test": coverage,
-        "interval_groups": calibration,
+        "interval_width_test": width,
+        "interval_calibration": calibration,
         "validation_period": [str(folds.validation[0].date()), str(folds.validation[-1].date())],
         "test_period": [str(folds.test[0].date()), str(folds.test[-1].date())],
         "forecast_month": str(forecast["forecast_month"].max().date()),
@@ -225,7 +233,6 @@ def main() -> dict:
     seg_view = segment_errors.pivot_table(index=["segment", "value"], columns="model", values="WAPE").reset_index()
     rows_view = segment_errors[segment_errors["model"] == best_name][["segment", "value", "rows", "units"]]
     seg_view = seg_view.merge(rows_view, on=["segment", "value"])
-    factors = "; ".join(f"x{lo:.2f}-x{hi:.2f}" for lo, hi in calibration["factors"])
 
     write_report("forecasting_results.md", [
         "# Demand Forecasting Results (v2)",
@@ -246,8 +253,8 @@ def main() -> dict:
         f"{ci_v1['diff']:+.3f}, 95% CI [{ci_v1['ci_low']:+.3f}, {ci_v1['ci_high']:+.3f}]",
         f"- vs Naive {naive_wape:.3f}: {metrics_out['wape_improvement_vs_naive']:.1%} lower error",
         f"- Bias {test_scores.loc[best_name, 'bias']:+.1%} (positive = over-forecast)",
-        f"- {int((high - low) * 100)}% interval (split-conformal on validation, {len(calibration['factors'])} volume "
-        f"group(s): {factors}) covers **{coverage:.1%}** of test actuals",
+        f"- {int((high - low) * 100)}% interval (rolling split-conformal, scaled by volume, recalibrated on the "
+        f"latest {FORECAST_INTERVAL_ORIGINS} months) covers **{coverage:.1%}** of test actuals, mean width {width:.0f} units",
         "",
         "## All models",
         "",

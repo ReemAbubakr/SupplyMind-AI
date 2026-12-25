@@ -259,3 +259,73 @@ Unchanged model; new metrics. Hybrid vs popularity: basket NDCG@5 0.322 vs 0.165
 3. Re-test Chronos-2 with covariates (reseller due units) once more history exists.
 4. Churn: calibrate individuals' probabilities (isotonic, needs another window) and revisit the horizon.
 5. Component demand from finished-good forecasts through the bill of materials.
+
+---
+
+# Second cycle (December 2026)
+
+Same protocol: a rule written down before the run, choices on validation, then one look at the test window. The test
+window was already used once in the first cycle (sections 6 and 7), and its interval coverage was known to be too high
+before stage 6. Read these test numbers as a confirmation, not as a fresh holdout.
+
+## 10. Stage 6: tighter intervals (adopted)
+
+Every origin is calibrated only on earlier origins whose actuals were known. Winkler score = width plus a penalty for
+misses, lower is better.
+
+| Method | Validation coverage | Validation width | Validation Winkler | Test coverage | Test width | Test Winkler |
+|---|---:|---:|---:|---:|---:|---:|
+| Ratios per volume group, fixed (previous) | 76.4% | 73.9 | 117.4 | 93.8% | 80.7 | 85.1 |
+| the same, rolling 6 months | 82.2% | 108.4 | 137.8 | | | |
+| the same, rolling 3 months | 81.9% | 99.5 | 142.0 | | | |
+| **scaled by √volume, rolling 6 months** | **81.1%** | **62.2** | **112.2** | **85.4%** | **36.6** | **56.5** |
+| scaled by √volume, rolling 3 months | 82.8% | 67.7 | 121.7 | | | |
+
+Winkler difference to the previous method: validation −5.2 [−8.4, −1.7], test −28.6 [−35.1, −22.9]. Weak spot: products
+above 79 units a month are covered 73% of the time, small ones 92%.
+
+**Effect on inventory.** Safety stock was derived from the interval through a normal distribution. With the tighter
+interval that rule gave a service level of 92.3% on validation and 93.5% on test, below the 95.1% target. Errors have a
+longer upper tail than a normal distribution, so σ is now set from the 95% quantile of past errors itself: **96.4% on
+validation, 95.7% on test**, with a buffer of 49% of the forecast instead of 83%.
+
+## 11. Stage 7: purchase-timing churn for individuals (not adopted)
+
+| Cutoff | Production (recency rule) | Kaplan-Meier repeat curve | BG/NBD |
+|---|---:|---:|---:|
+| validation 2013-05-05 (AUC) | 0.438 | 0.500 | 0.437 |
+| validation 2013-03-21 | 0.448 | 0.500 | 0.429 |
+| validation 2013-02-04 | 0.458 | 0.500 | 0.415 |
+| **test 2013-11-01** | **0.746** | 0.727 | not scored |
+
+Kaplan-Meier "wins" validation only because it gives everyone the same score there: before the July 2013 online launch
+almost nobody had bought twice. On test it is worse (95% CI of the difference [−0.027, −0.009]) with a worse Brier
+score (0.275 vs 0.248). The data holds no pre-test period in which individual repeat purchases can be learned.
+
+## 12. Stage 8: recommendations for new products (not adopted)
+
+Hit rate in the top 5 for another product of the basket, on the page of a product without sales history:
+
+| | Launch wave May 2012 (choice, 155 orders) | Launch wave May 2013 (test, 1,126 orders) |
+|---|---:|---:|
+| Recent bestsellers | 58.1% | **33.3%** |
+| Metadata neighbours + popularity | **71.6%** | 30.9% |
+
+A clear gain on the first wave turned into a loss on the second (95% CI [−3.4, −1.6] points). The 2013 wave introduced
+new kinds of products and the online launch, so older neighbours were poor stand-ins.
+
+## 13. Stage 9: shared seasonal and hierarchical signals (one adopted)
+
+Validation WAPE, difference to the previous production model (0.283):
+
+| Signal | WAPE | Difference [95% CI] |
+|---|---:|---|
+| **Online: days in the month** | 0.282 | **−0.0014 [−0.0023, −0.0007]** |
+| Reseller: month of year | 0.277 | −0.0065 [−0.0136, +0.0014] |
+| Online: mean of last month and top-down | 0.283 | 0.0000 [−0.0011, +0.0011] |
+| Online: top-down from the subcategory | 0.284 | +0.0009 [−0.0012, +0.0030] |
+| Online: subcategory momentum | 0.299 | +0.0154 [+0.0090, +0.0222] |
+| Reseller: reconciled with the subcategory | 0.314 | +0.0303 [+0.0183, +0.0459] |
+
+The day adjustment is small but consistent, and holds on test: 0.1776 → 0.1752, −0.0025 [−0.0047, −0.0003]. The month of
+year looks promising but is not significant with fewer than three years of history.

@@ -16,24 +16,24 @@ Results from the classic AdventureWorks database (orders 2011-05-31 → 2014-06-
 | Grain | product × month, next month's units; one global model across products |
 | Demand month | reseller batches dated the 1st count in the month they close (`DEMAND_REBUCKET_RESELLER_DAY1`); a month is complete only if both channels are complete |
 | Rows | every product from its first sale (new products included) until its SellEndDate, zero months included |
-| Model | **reseller units:** LightGBM (Poisson, recency-weighted, Optuna-tuned) on own, lifecycle, product, channel and reseller-cycle features · **online units:** last month's online units |
+| Model | **reseller units:** LightGBM (Poisson, recency-weighted, Optuna-tuned) on own, lifecycle, product, channel and reseller-cycle features · **online units:** last month's online units per day × days in the target month |
 | Protocol | rolling origins, retrained each month; 6 validation origins choose everything, 6 test origins only report |
 | Compared with | Naive, Seasonal-3, MA-3, MA-6 and the two v1 production models, on the same rows |
-| Intervals | 80% split-conformal (multiplicative), calibrated on validation per recent-volume group |
+| Intervals | 80% split-conformal, scaled by √volume, recalibrated on the latest six backtest months (`models/intervals.py`) |
 | Code | `scripts/forecasting/demand_panel.py`, `demand_features.py`, `models/demand_models.py`, `models/backtesting.py` |
 
 **Results (test origins 2013-10 → 2014-03, 1,175 product-months):**
 
 | Model | Test WAPE | Test MAE |
 |---|---:|---:|
-| **LightGBM reseller + naive online** | **0.178** | **11.3** |
+| **LightGBM reseller + last-month online** | **0.175** | **11.1** |
 | v1 HGB-Poisson-Scaled (previous production model) | 0.202 | 12.8 |
 | Naive (best baseline) | 0.256 | 16.3 |
 | Moving Average 3 | 0.257 | 16.3 |
 
-30.6% lower error than Naive (95% CI of the WAPE difference [−0.101, −0.061]) and better than v1
-([−0.038, −0.013]). Bias −1.5%. The interval covers 93.7% of test actuals (target 80%): too wide,
-because it is calibrated on the volatile launch period.
+31.6% lower error than Naive and better than v1 (95% CI of the WAPE difference [−0.041, −0.014]). Bias −1.7%.
+The interval covers 85.4% of test actuals (target 80%) with a mean width of 37 units; the previous version covered
+93.7% with 81 units.
 
 The most important features are the product's reseller units this month, the number of resellers buying
 it, and the reseller-cycle mean (units bought by the cohorts due next month).
@@ -54,7 +54,7 @@ confidence score), `test_predictions.csv`, `segment_errors.csv`, `model_comparis
 | Quantity | Formula |
 |---|---|
 | Demand D | ML forecast (fallback: 12-month average) |
-| Demand uncertainty σ | from the forecast's 80% interval (fallback: 12-month std) |
+| Demand uncertainty σ | calibrated so that z · σ is the buffer that covered 95% of past forecast errors (fallback: 12-month std) |
 | Lead time L | **observed:** median work-order duration (manufactured) or median vendor lead time (purchased), from `database/sql/extract_lead_times.sql`; fallback DaysToManufacture + 14 days |
 | Lead-time uncertainty σ_L | work-order p90 − p50 spread / 1.28 (purchased: 0, not recorded) |
 | Safety stock | z · √(L · σ² + D² · σ_L²), z = 1.65 (~95% service level) |
@@ -64,10 +64,14 @@ confidence score), `test_predictions.csv`, `segment_errors.csv`, `model_comparis
 Statuses: Component · Discontinued · Stockout Risk · Reorder · Dead Stock · Overstock (> 6 months of
 cover) · Healthy · Inactive.
 
-**Results:** backtested service level **98.4%** (target 95.1%; v1: 82.7%), 61 high-priority actions,
-$0.70M of recommended orders, 89% agreement with AdventureWorks' own reorder points. Lead times for all
+**Results:** backtested service level **95.7%** (target 95.1%; before: 98.4% with 70% more buffer), 61 high-priority
+actions, $0.58M of recommended orders, 90% agreement with AdventureWorks' own reorder points. Lead times for all
 488 products come from data (median 17 days purchased, 12 days manufactured; 42% of work orders finish
 late).
+
+**What-if** (`models.inventory.what_if`, dashboard and `POST /inventory/what-if`): the same calculation with another
+service level (80–99.5%) or purchased products arriving up to 90 days later. The buffer is calibrated at the 95%
+level; other levels are scaled from it with the normal distribution. Nothing is saved.
 
 > `ProductInventory` is a static snapshot that cannot be reconciled with the transaction history, so stock
 > levels, order and excess values are illustrative. The service-level backtest measures the forecast and
@@ -162,3 +166,4 @@ version in every response. See the README.
 | Recommendation | `outputs/recommendation/` | `productrecommendation` |
 | All | `outputs/*/metrics.json` | `aimodel`, `prediction`, `modelmetric` |
 | Monitoring | `outputs/monitoring/` | n/a |
+| User decisions | n/a | `decision` (written by the dashboard only) |

@@ -41,4 +41,12 @@ python -m experiments.run_stage3     # GBM feature-group ablation
 python -m experiments.run_stage3b    # training choices on the best feature set
 python -m experiments.run_stage3c    # nested Optuna tuning
 python -m experiments.run_stage4     # foundation models (downloads ~1 GB of weights once)
+python -m experiments.run_stage5     # ensembles (needs the stage 4 packages)
+python -m experiments.run_stage6_intervals        # tighter forecast intervals (adopted)
+python -m experiments.run_stage7_churn            # purchase-timing churn models (not adopted)
+python -m experiments.run_stage8_cold_start       # new-product recommendations (not adopted)
+python -m experiments.run_stage9_shared_signals   # seasonal and hierarchical signals (one adopted)
 ```
+
+Stages 6 to 9 need only `requirements.txt` and compare with the production model of their time; stage 6 uses the current
+one. Results: docs/Experiment_Report.md, sections 10 to 13.

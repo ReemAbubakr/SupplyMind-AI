@@ -106,6 +106,10 @@ REBUY_FOR_STORES = True               # resellers re-order: put their past produ
 DEMAND_REBUCKET_RESELLER_DAY1 = True
 FORECAST_VALIDATION_ORIGINS = 6       # rolling origins used for every choice (model, intervals)
 FORECAST_TEST_ORIGINS = 6             # last origins: final scores only
+FORECAST_INTERVAL_ORIGINS = 6         # latest backtest months that calibrate the prediction interval
+# Online units: "days" = last month adjusted for the number of days in the month (experiments/run_stage9),
+# "naive" = last month unchanged, "gbm" = a second LightGBM
+FORECAST_ONLINE = "days"
 # LightGBM settings, tuned with Optuna on the 6 origins before validation (experiments/run_stage3c.py)
 FORECAST_LGB_PARAMS = dict(n_estimators=450, learning_rate=0.0387, num_leaves=12, min_child_samples=18,
                            colsample_bytree=0.74, reg_lambda=0.065)

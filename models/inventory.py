@@ -7,8 +7,8 @@ For each product (all quantities in units, time in months):
 
     D      forecast demand next month (ML forecast; falls back to the
            12-month average for products the model cannot forecast)
-    sigma  demand uncertainty: from the forecast's 80% interval when
-           available, otherwise the 12-month standard deviation
+    sigma  demand uncertainty: from the forecast's own past errors when
+           available (models/intervals.py), otherwise the 12-month standard deviation
     L      lead time in months: observed work-order duration (manufactured) or vendor
            lead time (purchased); DaysToManufacture + procurement days if not observed
     sigma_L lead-time standard deviation (work-order p90 - p50 spread)
@@ -63,7 +63,9 @@ DAYS_PER_MONTH = 30.4
 def load_inputs() -> pd.DataFrame:
     df = pd.read_csv(INVENTORY_DATASET)
     if FORECAST_PATH.exists():
-        forecast = pd.read_csv(FORECAST_PATH)[["productid", "forecast_quantity", "lower_bound", "upper_bound"]]
+        forecast = pd.read_csv(FORECAST_PATH)
+        columns = ["productid", "forecast_quantity", "lower_bound", "upper_bound", "safety_sigma"]
+        forecast = forecast[[c for c in columns if c in forecast]]      # files from older runs have no safety_sigma
         df = df.merge(forecast, on="productid", how="left")
     else:
         print("No demand forecast found — using historical averages only.")
@@ -78,10 +80,16 @@ def interval_sigma(lower: pd.Series, upper: pd.Series) -> pd.Series:
     return (upper - lower) / z_width
 
 
+def forecast_sigma(df: pd.DataFrame) -> pd.Series:
+    """Demand uncertainty of a forecast: the calibrated value, or the interval's width in older files."""
+    from_interval = interval_sigma(df["lower_bound"], df["upper_bound"])
+    return df["safety_sigma"].fillna(from_interval) if "safety_sigma" in df else from_interval
+
+
 def backtest_service_level(path=TEST_PREDICTIONS_PATH) -> dict:
     """
     Check the safety-stock rule on the forecasting test months: how often is
-    actual demand <= forecast + z * sigma (sigma from that month's interval)?
+    actual demand <= forecast + z * sigma (sigma as known in that month)?
     Target = norm.cdf(z), e.g. 95.1% for z = 1.65. One month of demand, before
     lead-time scaling, so it isolates how well the uncertainty is sized.
     """
@@ -90,7 +98,7 @@ def backtest_service_level(path=TEST_PREDICTIONS_PATH) -> dict:
     t = pd.read_csv(path)
     if not {"lower_bound", "upper_bound"} <= set(t.columns):
         return {}
-    buffer = SERVICE_LEVEL_Z * interval_sigma(t["lower_bound"], t["upper_bound"])
+    buffer = SERVICE_LEVEL_Z * forecast_sigma(t)
     covered = t["actual"] <= t["prediction_model"] + buffer
     small = t["prediction_model"] < t["prediction_model"].median()
     return {
@@ -103,8 +111,14 @@ def backtest_service_level(path=TEST_PREDICTIONS_PATH) -> dict:
     }
 
 
-def optimise(df: pd.DataFrame) -> pd.DataFrame:
+def optimise(df: pd.DataFrame, service_level_z: float = SERVICE_LEVEL_Z, vendor_delay_days: float = 0) -> pd.DataFrame:
+    """
+    Stock policy per product. The two parameters are for what-if questions: another service level, or
+    purchased products (makeflag 0) arriving `vendor_delay_days` later than usual.
+    """
     df = df.copy()
+    if vendor_delay_days:
+        df["lead_time_days"] = df["lead_time_days"] + np.where(df["makeflag"] == 0, vendor_delay_days, 0)
 
     has_forecast = df["forecast_quantity"].notna()
     df["demand_source"] = np.where(has_forecast, "ML forecast", "12-month average")
@@ -112,7 +126,7 @@ def optimise(df: pd.DataFrame) -> pd.DataFrame:
 
     df["demand_sigma"] = np.where(
         has_forecast,
-        interval_sigma(df["lower_bound"], df["upper_bound"]),
+        forecast_sigma(df),
         df["std_monthly_demand"],
     )
     df["demand_sigma"] = df["demand_sigma"].fillna(0)
@@ -121,7 +135,7 @@ def optimise(df: pd.DataFrame) -> pd.DataFrame:
     # Demand and lead-time uncertainty: z * sqrt(L * sigma_D^2 + D^2 * sigma_L^2).
     # With sigma_L = 0 (purchased items, or no lead-time data) this is z * sigma_D * sqrt(L).
     lead_sigma = df.get("lead_time_std_days", pd.Series(0.0, index=df.index)).fillna(0) / DAYS_PER_MONTH
-    df["safety_stock"] = np.ceil(SERVICE_LEVEL_Z * np.sqrt(
+    df["safety_stock"] = np.ceil(service_level_z * np.sqrt(
         lead_months * df["demand_sigma"] ** 2 + (df["forecast_quantity"].fillna(df["avg_monthly_demand"]) * lead_sigma) ** 2))
     df["reorder_point"] = np.ceil(df["forecast_demand"] * lead_months + df["safety_stock"])
 
@@ -187,6 +201,31 @@ def optimise(df: pd.DataFrame) -> pd.DataFrame:
         (stock <= df["reorderpoint"]) == needs_order
     ).astype(int)
     return df
+
+
+WHAT_IF_SERVICE_LEVELS = (0.80, 0.995)
+WHAT_IF_MAX_DELAY = 90
+
+
+def what_if(service_level: float | None = None, vendor_delay_days: int = 0, df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """
+    The current plan next to a scenario, one row per product. Nothing is saved. `service_level` is the target
+    share of cycles without a stockout (None = the current setting).
+    """
+    if service_level is not None and not WHAT_IF_SERVICE_LEVELS[0] <= service_level <= WHAT_IF_SERVICE_LEVELS[1]:
+        raise ValueError(f"service_level must be between {WHAT_IF_SERVICE_LEVELS[0]} and {WHAT_IF_SERVICE_LEVELS[1]}")
+    if not 0 <= vendor_delay_days <= WHAT_IF_MAX_DELAY:
+        raise ValueError(f"vendor_delay_days must be between 0 and {WHAT_IF_MAX_DELAY}")
+    df = load_inputs() if df is None else df
+    z = SERVICE_LEVEL_Z if service_level is None else float(norm.ppf(service_level))
+    changing = ["status", "priority", "safety_stock", "reorder_point", "recommended_order", "order_value", "excess_value"]
+    now = optimise(df)
+    then = optimise(df, z, vendor_delay_days)
+    result = now[["productid", "name", "category", "makeflag", "current_stock", "forecast_demand", *changing]].copy()
+    for column in changing:
+        result[f"new_{column}"] = then[column].to_numpy()
+    result["order_change"] = result["new_recommended_order"] - result["recommended_order"]
+    return result
 
 
 def reason_text(row) -> str:
