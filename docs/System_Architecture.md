@@ -69,8 +69,9 @@
 | Research | `experiments/` | `experiments/results/` (stage tables, run registry, predictions) |
 | Monitoring | `models/monitoring.py` | `outputs/monitoring/` (metric history per run, health checks shown on the dashboard) |
 | Persistence | `scripts/load_ai_results.py`, `database/sql/ai_schema.sql` | `ai.*` tables (design: `database/erd/ai_erd.dml`) |
-| Presentation | `dashboard/` | Streamlit web app: `app.py` navigation, `views.py` and `workflows.py` pages, `profiles.py` roles, `assistant.py` questions, `data.py` file access and derived figures, `components.py` shared UI, `theme.py` + `style.css` look |
+| Presentation | `dashboard/` | Streamlit web app: `app.py` navigation, `views.py` and `workflows.py` pages, `profiles.py` roles, `assistant.py` and `matching.py` questions, `impact.py` decision figures, `data.py` file access and derived figures, `components.py` shared UI, `theme.py` + `style.css` look |
 | Decisions | `database/decisions.py`, `database/sql/ai_decisions.sql` | `ai.decision`, append-only audit log |
+| Containers | `Dockerfile`, `compose.yaml`, `docker/adventureworks/` | code-only images, AdventureWorks loader ([Docker.md](Docker.md)) |
 | Roles | `config/roles.py` | shared by the dashboard and `GET /roles/{role}/summary` |
 | Orchestration | `run_pipeline.py` | runs every stage in order |
 
@@ -99,5 +100,11 @@
   no write or training endpoint, and the decision log stores names as typed.
 - **No scheduler in the project.** `--watch` and the explicit command cover local use; unattended runs belong to the
   operating system's scheduler. An HTTP trigger would need authentication first.
-- **No language model.** "Ask the data" answers from fixed rules behind a small interface (`dashboard/assistant.py`).
+- **Old decisions are not current decisions.** A decision counts only on the pipeline run it was made on, found by its
+  results time. After a new run it is shown as "to confirm", because the recommendation may have changed. The rules are in
+  `dashboard/impact.py`.
+- **No language model.** "Ask the data" compares the words of a question with known phrasings (TF-IDF, `dashboard/matching.py`)
+  and answers from the files. Two limits decide when it asks to rephrase: `MIN_SCORE` and `MARGIN` in `dashboard/assistant.py`.
+  A new phrasing is one more text in `TOPICS`; `tests/ask_paraphrases.csv` guards the routing. No embedding model: on 52
+  questions not used for tuning, wrong answers fell from 9 with the earlier keywords to 2, and 14 got a request to rephrase.
   A provider can be added there once one is configured, with its key in `.env` and its answers checked against the data.

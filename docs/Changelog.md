@@ -1,5 +1,22 @@
 # Changelog
 
+## December 2026: Decision impact, clearer questions, Docker
+
+### Added
+- **Decision impact** for the planner and finance roles: approved and deferred spend, rejected orders, orders without a
+  decision, and high-priority value still open. Each order counts once. Decisions from an earlier run are shown as "to
+  confirm" and are not counted as current; the Decisions page can list them.
+- **Data validation details** in the MLOps view: level, table, check and detail of everything that did not pass, with the
+  source and time. Missing, unreadable, passed and failed results are told apart.
+- **Docker Compose** for PostgreSQL, pipeline, dashboard and API, with a loader that downloads AdventureWorks from its
+  publishers (`docs/Docker.md`).
+
+### Changed
+- **Ask the data** matches the wording of a question instead of single keywords. It understands paraphrases and small typos,
+  can narrow an answer to a category, shows what it understood, asks to rephrase when unclear, and refuses requests to act.
+  New topics: stock value, decisions, and quality of the churn and recommendation models.
+- README rewritten as a case study. Results are described as comparisons on historical data.
+
 ## December 2026: Roles, decisions, what-if and tighter forecasts
 
 ### Added

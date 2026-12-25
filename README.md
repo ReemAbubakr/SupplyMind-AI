@@ -1,333 +1,203 @@
-# 🚀 SupplyMind-AI
+# SupplyMind-AI
 
-An AI-powered supply chain analytics platform built on the AdventureWorks database.
-
-SupplyMind-AI integrates data engineering, machine learning, and business intelligence to help
-organizations make smarter decisions about inventory, demand forecasting, customer segmentation, and
-product recommendations — end to end, from PostgreSQL to an interactive dashboard, with one command.
+Supply chain decisions from sales history: what to reorder, what to hold back, which customers may leave, and how far
+each prediction can be trusted. PostgreSQL to machine learning to a role-based dashboard and an API, on Microsoft's
+AdventureWorks sample database.
 
 ![Dashboard overview](docs/images/overview.png)
 
----
+*An earlier version of the overview. Roles, decision impact and validation details were added since;
+[how to update the pictures](docs/images/README.md).*
 
-# 📊 Results
+## In short
 
-Measured on the classic AdventureWorks database (orders 2011-05 → 2014-06). Every model is compared on
-held-out time periods with simple baselines and with the previous version; all choices are made on a
-validation period and the test period is scored once.
-
-| Module | Approach | Result (held-out data) |
-|---|---|---|
-| **Demand Forecasting** | Global LightGBM for reseller demand + last month (per day) for online demand; reseller batches assigned to the month they close; rolling-origin backtest | Test WAPE **17.5%** vs 25.6% naive → **31.6% lower error**; v1 model 20.2%. The 80% range covers 85% of actual demand and is 55% narrower than before |
-| **Inventory Optimization** | Safety stock with demand *and* lead-time uncertainty; lead times observed from work orders and vendors | Backtested service level **95.7%** (target 95%) with 41% less buffer stock than the previous version |
-| **Customer Segmentation** | K-Means on behavioural features, checked against Ward clustering and bootstrap refits | 5 named segments; ARI 0.85 vs Ward, **stability ARI 1.00** |
-| **Churn Prediction** | Per customer type, chosen out of time: gradient boosting (stores), calibrated recency rule (individuals) | AUC **0.764** (stores 0.912); 81% of customers flagged at risk really churn |
-| **Product Recommendation** | Item-item CF blended with recent, customer-type popularity; "buy again" for resellers | "Also bought" hit@5 **42.8%** vs 25.8% popularity; catalogue coverage 67% vs 5% |
-
-Zero-shot time-series foundation models (Chronos-Bolt, Chronos-2, TimesFM 2.5) were benchmarked and did
-not beat the naive forecast on this data, so they are not in production. The numbers of your latest run are in
-[`reports/metrics_summary.md`](reports/metrics_summary.md), written by every pipeline run. Details:
-[`docs/Experiment_Report.md`](docs/Experiment_Report.md) · [`docs/AI_Modules.md`](docs/AI_Modules.md) ·
-[`docs/Database_Analysis.md`](docs/Database_Analysis.md) · [`docs/Model_Audit.md`](docs/Model_Audit.md)
-
----
-
-# 🎯 Objectives
-
-- Predict future product demand
-- Optimize inventory levels
-- Identify customer segments
-- Recommend related products
-- Build a reusable ETL pipeline
-- Develop an AI-ready data warehouse
-
----
-
-# ⚡ Quick Start
-
-### 1. Install
-
-```bash
-git clone https://github.com/<your-github-username>/SupplyMind-AI.git
-cd SupplyMind-AI
-python -m venv .venv
-.venv\Scripts\activate          # Windows   (macOS/Linux: source .venv/bin/activate)
-pip install -r requirements.txt
-```
-
-### 2. Database
-
-Load AdventureWorks into PostgreSQL (for example with
-[AdventureWorks-for-Postgres](https://github.com/lorint/AdventureWorks-for-Postgres)), then copy
-`.env.example` to `.env` and fill in your connection details:
-
-```bash
-python -m scripts.test_connection
-```
-
-### 3. Run the whole pipeline
-
-```bash
-python run_pipeline.py                  # ETL → cleaning → validation → features → 4 models → health checks → metrics summary → ai schema
-python run_pipeline.py --skip-etl       # reuse existing raw CSVs, still write results to the database
-python run_pipeline.py --skip-etl --skip-db-load   # no database needed (raw CSVs must exist)
-python run_pipeline.py --skip-db-load   # don't write results back to PostgreSQL
-python run_pipeline.py --from forecasting
-python run_pipeline.py --list
-python run_pipeline.py --watch 15       # keep results current: check the database every 15 min,
-                                        # retrain only when the data changed
-```
-
-About a minute end to end.
-
-**When the database changes** (new orders, price or stock updates, new products or customers),
-every model is retrained from scratch on the next run, so new IDs and categories need no code
-change. With `--watch`, a run starts by itself when the extracted data changes; if it fails
-(database down, validation errors) it retries on the next check, and the dashboard keeps showing the
-last published results. If only the final write to PostgreSQL fails, the new results are still
-published to the dashboard and API, and the write is retried. An open
-dashboard reloads within 30 seconds of a finished run. A month that is still in progress is
-never treated as complete. Renamed or removed columns make the extract fail loudly instead of
-producing wrong numbers; adjust the matching `database/sql/extract_*.sql`.
-
-### 4. Open the dashboard
-
-```bash
-streamlit run dashboard/app.py
-```
-
-It reads the pipeline's files, so no database is needed. Before the first pipeline run, each page says
-which file is missing and how to create it.
-
-### 5. Serve the models (API)
-
-```bash
-uvicorn api.main:app --reload          # interactive docs: http://127.0.0.1:8000/docs
-```
-
-| Endpoint | What |
+| | |
 |---|---|
-| `GET /api/v1/forecast/{product_id}` | next-month forecast, 80% interval, reseller/online split |
-| `POST /api/v1/forecast/batch` | forecasts for a list of products (unknown IDs reported) |
-| `GET /api/v1/inventory/recommendations/{product_id}` | status, reorder point, order quantity, reason |
-| `GET /api/v1/inventory/alerts?severity=Critical` | stock-out / reorder / excess alerts |
-| `POST /api/v1/inventory/what-if` | order plan for another service level or a vendor delay (nothing is saved) |
-| `POST /api/v1/recommendations` | live recommendations for a basket and/or a customer |
-| `GET /api/v1/customers/{customer_id}/churn-risk` | churn probability, segment, at-risk flag |
-| `GET /api/v1/roles`, `/api/v1/roles/{role}/summary` | key figures and top items for `planner`, `finance`, `growth` or `mlops` |
-| `GET /api/v1/models`, `/api/v1/models/metrics` | model versions and evaluation metrics |
+| **Problem** | A planner has to decide every month which of 186 products to order, how much, and how much buffer to keep |
+| **Approach** | Forecast demand, turn the *measured* forecast error into safety stock, rank the orders, let people decide and keep a record |
+| **Result** | Forecast error 17.5% against 25.6% for repeating last month; 95.7% service level in a backtest (target 95.1%) |
+| **Built with** | Python, PostgreSQL, LightGBM, scikit-learn, FastAPI, Streamlit, Docker Compose, pytest |
+| **Status** | A portfolio project on historical sample data. Not used by a real business and not production-ready ([limitations](#limitations)) |
 
-The API only serves results: training happens in the pipeline, and the API reloads after each run. It has no
-authentication, so keep it on a trusted network. For the same reason it cannot start a training run or record
-decisions. A role in the address selects content; it does not control access.
+## Measured results
 
-### 6. Run the tests
+From the pipeline run of 25 December 2026, on data the models had not seen. Each run writes its own figures to
+[`reports/metrics_summary.md`](reports/metrics_summary.md).
 
-```bash
-pytest
-```
+| Area | Measure | Result | Compared with |
+|---|---|---:|---|
+| Demand forecast | Error on six held-out months (WAPE) | **17.5%** | 25.6% repeating last month |
+| Forecast range | Actual demand inside the 80% range | **85.4%** | target 80% |
+| Inventory | Service level in the backtest | **95.7%** | target 95.1% |
+| Churn | Ranking quality (AUC), later period | **0.764** | 0.709 recency rule |
+| Recommendations | Bought item in the top 5, product page | **42.8%** | 25.8% bestsellers |
+| Recommendations | Products new to the customer, top 5 | 50.3% | **51.1%** bestsellers |
+| Data validation | Checks passed | 37 of 38 | 0 errors, 1 warning |
 
-Four tests of the decision log need a scratch PostgreSQL database and are skipped without one. They create and
-drop `ai.decision`, so use an empty database, never the one with your decisions: set `TEST_DB_NAME`, `TEST_DB_USER`,
-`TEST_DB_PASSWORD` (and `TEST_DB_HOST`, `TEST_DB_PORT` if needed) before running `pytest`.
+The last run recommends orders of $575,073 with 61 high-priority actions. The previous model version recommended
+$702,323 on the same data. The difference comes mainly from a smaller safety buffer that still met the service target in the
+backtest. **It compares two model runs on historical data. It is not a saving that anyone has achieved.**
 
-### Running it on a schedule
+What did not work is documented too: three pretrained forecasting models (Chronos-Bolt, Chronos-2, TimesFM 2.5) did not
+beat the simplest baseline here, and for new products the recommender is no better than showing bestsellers. See the
+[experiment report](docs/Experiment_Report.md).
 
-`python run_pipeline.py --watch 15` keeps results current while it runs. For unattended runs use the scheduler of your
-system, for example a daily Windows Task Scheduler task or cron job that runs `python run_pipeline.py` in the project
-folder. There is no HTTP endpoint to start a run, because the API has no sign-in.
+## Who uses it, and for what
 
-### 7. Reproduce the research (optional)
+"View as" in the sidebar changes the home page, the menu and the product facts.
 
-```bash
-pip install -r requirements-research.txt
-python -m experiments.run_stage1      # ... run_stage3 to run_stage9_shared_signals (see experiments/README.md)
-```
+| Role | Question | Workflow |
+|---|---|---|
+| Inventory Planner | What do I reorder first? | Ranked orders → try a vendor delay in *What-if* → approve, defer or reject → see the exposure that is left |
+| Procurement & Finance | What will it cost, and what is tied up? | Order spend, lead times, excess stock → decide → approved and deferred spend |
+| Account & Growth Manager | Which customers need attention? | Customers at risk by past revenue → segment and offers → flag for follow-up |
+| MLOps / Data Lead | Can I trust today's numbers? | Data checks with the exact warning → model checks → error per run → model versions |
 
----
+**Decisions** are records in PostgreSQL. Nothing is ordered and nobody is contacted. The log only grows: an undo adds an
+entry. Every recommended order is counted once, by its latest decision, and a decision made on an earlier run is shown
+apart as "to confirm" instead of counted as current. Without the database the figures are marked as not available.
 
-# ✨ Features
-
-- PostgreSQL extraction (sales, products, customers, inventory, territories, **observed lead times**)
-- Data cleaning, **38 automated validation checks**, profiling
-- Feature engineering with automatic detection of incomplete months (per sales channel)
-- Leakage-safe demand features shared by the pipeline and the research lab
-- Demand forecasting with rolling-origin backtesting, bootstrap confidence intervals and conformal intervals
-- Inventory optimization (safety stock with lead-time uncertainty, reorder point, EOQ, alerts)
-- Customer segmentation with stability checks; churn model chosen per customer type out of time
-- Product recommendation ("customers also bought", per customer, "buy again") with ranking and coverage metrics
-- **Versioned model registry** (`artifacts/registry/`)
-- **FastAPI inference service** with request validation and model versions in every response
-- Experiment lab with a run registry (`experiments/`): baselines, LightGBM, Optuna, Chronos, TimesFM
-- Results written back to PostgreSQL in an `ai` schema; Streamlit dashboard that refreshes after each run
-- `--watch` mode, model monitoring with 5 health checks and metric history
-- Role-aware dashboard and API, what-if planning, a decision log with undo and history, questions answered from the data
-- Metrics summary generated from the latest run (`reports/metrics_summary.md`)
-- Automated tests (data, leakage, models, registry, API, pipeline runner, decisions, every dashboard page and role) + GitHub Actions CI
-
----
-
-# 🛠️ Tech Stack
-
-| Category | Technologies |
-|-----------|--------------|
-| Language | Python 3.11+ |
-| Database | PostgreSQL |
-| Data Processing | Pandas, NumPy, SciPy |
-| Machine Learning | scikit-learn, LightGBM |
-| Research | Optuna, statsmodels, Chronos, TimesFM (`requirements-research.txt`) |
-| API | FastAPI, Uvicorn, Pydantic |
-| Dashboard & Visualization | Streamlit, Plotly |
-| Testing & CI | Pytest, GitHub Actions |
-
----
-
-# 📂 Project Structure
-
-```text
-SupplyMind-AI
-├── run_pipeline.py              one command for the whole pipeline
-├── config/config.py             DB settings (.env), paths, all model parameters
-├── database/
-│   ├── decisions.py             decision log (ai.decision)
-│   ├── sql/                     extract_*.sql (incl. lead times), ai_schema.sql, ai_decisions.sql
-│   ├── erd/                     business & AI ER diagrams
-│   └── data/                    raw / processed / features / outputs (generated, git-ignored)
-├── scripts/
-│   ├── run_etl.py, etl.py       extraction
-│   ├── process_data.py, validate_data.py, profile_data.py
-│   ├── feature_engineering/     feature builders
-│   ├── forecasting/             demand panel + features (v2), v1 dataset and baselines
-│   └── load_ai_results.py       writes results to the ai schema
-├── models/
-│   ├── forecasting.py           demand forecasting v2 (pipeline stage)
-│   ├── demand_models.py         production forecaster + simple baselines
-│   ├── backtesting.py           rolling-origin protocol, metrics, bootstrap
-│   ├── forecasting_legacy.py    v1 forecaster (kept as a baseline)
-│   ├── inventory.py, segmentation.py, recommendation.py, monitoring.py
-│   └── utils.py                 reports, outputs, versioned model registry
-├── api/                         FastAPI inference service
-├── experiments/                 research lab: stages 1-9, run registry, results
-├── dashboard/                   Streamlit app: app.py (shell), views.py and workflows.py (pages),
-│                                profiles.py (roles), assistant.py, data.py, components.py, theme.py
-├── reports/                     generated markdown reports
-├── tests/                       pytest suite
-└── docs/                        database analysis, audit, experiments, modules, architecture
-```
-
----
-
-# 🗄️ Database
-
-Dataset: AdventureWorks
-
-Main Tables:
-
-- Production.Product (+ ProductSubcategory, ProductCategory)
-- Production.ProductInventory (+ Location)
-- Sales.Customer
-- Sales.SalesOrderHeader
-- Sales.SalesOrderDetail
-- Sales.SalesTerritory
-
-Database documentation:
-
-- [Business ER Diagram](database/erd/business_erd.png)
-- [AI Results ER Diagram](SupplyMind%20AI%20Schema.png) — implemented in `database/sql/ai_schema.sql`
-- [Data Dictionary](docs/Data_Dictionary.md)
-
----
-
-# 🔄 Pipeline
-
-```
-AdventureWorks (PostgreSQL)
-      │  SQL extraction
-      ▼
- Raw CSV ──► cleaning ──► validation ──► profiling
-      │
-      ▼
- Feature Engineering
-      │
-      ├──► Demand Forecasting ──► Inventory Optimization
-      ├──► Customer Segmentation
-      └──► Product Recommendation
-      │
-      ▼
- outputs/ + reports/ + ai schema ──► Streamlit dashboard
-```
-
-More detail: [System Architecture](docs/System_Architecture.md) · [Data Flow](docs/Data_Flow.md) ·
-[Feature Engineering](docs/Feature_Engineering.md)
-
----
-
-# 🖥️ Dashboard
+**Ask the data** matches a question to one of 15 topics and answers from the result files, with the source and the
+question it was understood as. It is not a language model and works offline. If no topic fits, or two fit equally well, it
+asks to rephrase. The 248 test questions reach the right topic or the right refusal in 95% of cases and a wrong one in 1%.
+The matching was tuned on these questions; on 52 questions it had never seen, a first version got 69% right, asked to
+rephrase 27% and got 4% wrong.
 
 | Demand forecast | Inventory |
 |---|---|
 | ![Forecast](docs/images/demand_forecast.png) | ![Inventory](docs/images/inventory.png) |
 
-| Page | Answers |
+## Architecture
+
+```mermaid
+flowchart LR
+    AW[(PostgreSQL<br/>AdventureWorks)] -->|SQL extracts| CSV[Raw and cleaned CSV]
+    CSV --> V{38 data checks}
+    V -->|errors stop the run| X[Report]
+    V --> F[Features]
+    F --> D[Demand forecast<br/>and error range]
+    D --> I[Safety stock<br/>and orders]
+    F --> C[Segments<br/>and churn]
+    F --> R[Recommendations]
+    I & C & R --> M[Model checks<br/>metrics summary]
+    M --> O[Result files<br/>model registry]
+    O --> UI[Streamlit dashboard]
+    O --> API[FastAPI, read-only]
+    O --> AI[(ai schema)]
+    UI <-->|decisions| L[(ai.decision log)]
+```
+
+Choices worth a question in a review:
+
+- **Only the pipeline trains.** The dashboard and API read its files, so they keep working while a run is in progress or
+  the database is down. The API has no sign-in and therefore no way to start a run or write.
+- **Every model has to beat a simple rule** on later data, by criteria fixed before the test. Several ideas failed and were
+  not adopted.
+- **Safety stock comes from past errors**, not from a textbook normal distribution, which missed the target in the backtest.
+
+More: [architecture](docs/System_Architecture.md) · [data flow](docs/Data_Flow.md) · [models](docs/AI_Modules.md) ·
+[audit of the first version](docs/Model_Audit.md) · [data dictionary](docs/Data_Dictionary.md) ·
+[database diagram](database/erd/business_erd.png) · [results schema](database/erd/ai_erd.png)
+
+## Setup
+
+### With Docker
+
+Needs Docker and internet access. Details, license and what was tested: [docs/Docker.md](docs/Docker.md).
+
+```bash
+cp .env.example .env                       # then set DB_PASSWORD
+docker compose run --rm load-data          # once: downloads AdventureWorks from its publishers and loads it
+docker compose run --rm pipeline           # trains the models, about a minute
+docker compose up -d --wait                # dashboard http://localhost:8501, API http://localhost:8000/docs
+```
+
+### Without Docker
+
+Needs Python 3.11 or newer and PostgreSQL with AdventureWorks, for example from
+[AdventureWorks-for-Postgres](https://github.com/lorint/AdventureWorks-for-Postgres).
+
+```bash
+git clone https://github.com/ReemAbubakr/SupplyMind-AI.git
+cd SupplyMind-AI
+python -m venv .venv
+.venv\Scripts\activate                     # Windows; macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env                     # then fill in the connection; macOS/Linux: cp
+python -m scripts.test_connection
+python run_pipeline.py                     # about a minute
+streamlit run dashboard/app.py
+uvicorn api.main:app                       # optional: http://127.0.0.1:8000/docs
+```
+
+### Pipeline options
+
+```bash
+python run_pipeline.py --skip-etl --skip-db-load   # no database needed (raw CSVs must exist)
+python run_pipeline.py --from forecasting          # start at a stage; --list shows them
+python run_pipeline.py --watch 15                  # check every 15 minutes, retrain only when the data changed
+```
+
+A failed run leaves the last published results in place. For unattended runs, let Windows Task Scheduler or cron call
+`python run_pipeline.py`; there is no HTTP endpoint for it on purpose.
+
+### Tests
+
+```bash
+pytest
+```
+
+Four tests of the decision log need a scratch PostgreSQL database and are skipped without one. They create and drop
+`ai.decision`, so never point them at the database with your decisions: set `TEST_DB_NAME`, `TEST_DB_USER`,
+`TEST_DB_PASSWORD` (and `TEST_DB_HOST`, `TEST_DB_PORT` if needed).
+
+## API
+
+| Endpoint | What |
 |---|---|
-| Overview | The home page of your role: key figures and next actions |
-| Decisions | Approve, defer or reject recommended orders; flag customers at risk; undo; full history |
-| What-if | Order plan for another service level or a vendor delay |
-| Ask the data | Short answers to a fixed set of questions, with the source file |
-| Demand forecast | Next month per product with its range, biggest changes, accuracy against simple methods |
-| Inventory | What to order or hold back and why; filter by status, priority and category; CSV download |
-| Customers | Segments, suggested actions, at-risk customers and how far to trust the risk score |
-| Product lookup | One product from every angle: stock, storage place, lead time, margin, demand |
-| Recommendations | "Also bought" per product, suggestions per customer, measured hit rates |
-| Model health | Data validation, model checks, forecast error per run, model versions in use |
+| `GET /api/v1/forecast/{product_id}`, `POST /api/v1/forecast/batch` | next-month forecast with its range |
+| `GET /api/v1/inventory/recommendations/{product_id}` | status, reorder point, order quantity, reason |
+| `GET /api/v1/inventory/alerts?severity=Critical` | stock-out, reorder and excess alerts |
+| `POST /api/v1/inventory/what-if` | order plan for another service level or a vendor delay (nothing is saved) |
+| `POST /api/v1/recommendations` | recommendations for a basket and/or a customer |
+| `GET /api/v1/customers/{customer_id}/churn-risk` | risk score, segment, at-risk flag |
+| `GET /api/v1/roles`, `/api/v1/roles/{role}/summary` | key figures for `planner`, `finance`, `growth` or `mlops` |
+| `GET /api/v1/health`, `/api/v1/models`, `/api/v1/models/metrics` | status, model versions, evaluation |
 
-**Roles.** "View as" in the sidebar tailors the home page, the menu and the product facts:
+## Limitations
 
-| Role | Sees first |
-|---|---|
-| Inventory Planner (`planner`) | reorders, safety stock, stock status, lead-time risk |
-| Procurement & Finance (`finance`) | order spend, vendor lead times, slow-moving and excess stock |
-| Account & Growth Manager (`growth`) | stores at risk, segments, what to offer |
-| MLOps / Data Lead (`mlops`) | data validation, forecast evaluation, model checks and versions |
+- **Sample data.** AdventureWorks is fictitious and ends in June 2014 (or 2025 in Microsoft's newer release, which moves
+  the same orders forward by 11 years). Results on a real business will differ.
+- **Stock is one fixed snapshot.** Sales do not reduce it, so order values, excess stock and decision figures are
+  illustrative. The service level is tested against past demand, not against a real stock history.
+- **Churn scores rank, they are not probabilities.** 5,564 customers were scored around 74%, and 44% of them left. Use the
+  score to decide whom to call first, not to estimate revenue at risk.
+- **One month ahead only**, per product, for products that are currently sold. Manufacturing components are not planned.
+- **No sign-in.** Roles change the display, not the access, and names in the decision log are typed, not verified. Run it on
+  your own computer or a trusted network only.
+- **Validation has one known warning:** some products never sold. It is shown with its details in the MLOps view.
 
-The role is kept in the address (`?view=finance`), so it survives a refresh and can be bookmarked. It is a display
-preference, not access control: the dashboard has no sign-in, and every page stays reachable under "More pages".
+## Project structure
 
-**Decisions** are stored in PostgreSQL (`ai.decision`, created on the first decision), so this page needs the
-database; all other pages do not. A decision is a record only: nothing is ordered and nobody is contacted. The log
-is append-only with time, name, note and the recommendation as shown. An undo adds an entry, and pipeline runs never
-delete decisions. Names are typed by the user, not verified.
+```text
+run_pipeline.py        runs every stage in order
+config/                settings, model parameters, roles
+database/              SQL extracts, result schema, decision log
+scripts/               extraction, cleaning, validation, features, metrics summary
+models/                forecasting, inventory, segmentation and churn, recommendation, monitoring
+api/                   FastAPI service
+dashboard/             pages, roles, decision impact, question matching
+experiments/           research behind each model choice, with a run registry
+docker/, compose.yaml  containers and the AdventureWorks loader
+reports/, docs/        generated reports, documentation
+tests/                 data, leakage, models, API, decisions, every page and role
+```
 
-**Ask the data** uses fixed rules over the pipeline's files. It is not a language model, works offline and is
-read-only. `dashboard/assistant.py` defines the interface another provider could implement.
+[Changelog](docs/Changelog.md) · [Roadmap](docs/Roadmap.md)
 
-Stock quantities are a fixed snapshot in AdventureWorks (sales do not reduce them), so inventory values
-are illustrative.
+## Author and license
 
----
+Reem AbuBakr, Computer and Information Science, Misr International University
 
-# 📈 Future Improvements
-
-- Docker deployment
-- Alerts (email / Teams) when a health check fails
-- Component planning from the bill of materials
-- Rolling interval calibration; better handling of near-dead products (see the experiment report)
-- Cloud deployment (AWS/Azure)
-
-See the [Roadmap](docs/Roadmap.md) and [Changelog](docs/Changelog.md).
-
----
-
-# 👩‍💻 Author
-
-Reem AbuBakr
-
-Computer and Information Science
-
-Misr International University
-
----
-
-# 📄 License
-
-MIT License
+Code: [MIT License](LICENSE). AdventureWorks is Microsoft sample data and is not part of this repository;
+see [docs/Docker.md](docs/Docker.md#adventureworks-and-its-license).

@@ -54,5 +54,6 @@ back to 12-month average demand. The other models are independent.
 ## User decisions
 
 The dashboard's Decisions page writes to `ai.decision` (`database/decisions.py`, `database/sql/ai_decisions.sql`). The
-pipeline neither reads nor changes this table. It has no foreign key to the result tables, because those are truncated
+pipeline neither reads nor changes this table. The home pages of the planner and finance roles compare the latest decision
+per product with the current `inventory_recommendations.csv` (`dashboard/impact.py`). It has no foreign key to the result tables, because those are truncated
 with `CASCADE` on every `load_db`.

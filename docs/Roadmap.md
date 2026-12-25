@@ -41,9 +41,14 @@
 - Database analysis, model audit, forecasting research lab (baselines, LightGBM, Optuna, Chronos, TimesFM)
 - Forecasting v2, observed lead times, churn and segmentation checks, model registry, FastAPI service
 
+## Phase 12 — Roles, decisions and reproducible setup ✅
+- Role views, what-if planning, decision log with undo, decision impact per role
+- Questions matched to topics by their wording, with a request to rephrase when unclear
+- Docker Compose with a loader that downloads AdventureWorks from its publishers
+
 ## Next ideas ⬜
 - Sign-in with real per-role permissions and approval limits (roles only change the display)
-- Docker Compose (PostgreSQL + pipeline + dashboard)
+- Run the containers on the official images in CI
 - Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand
 - Cloud deployment (Streamlit Community Cloud / Azure / AWS)
