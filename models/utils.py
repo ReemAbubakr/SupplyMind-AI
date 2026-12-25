@@ -58,7 +58,10 @@ def save_model(model, name: str, metadata: dict | None = None) -> Path:
     model_dir.mkdir(parents=True, exist_ok=True)
     index_path = model_dir / "versions.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else []
-    version = (max(v["model_version"] for v in index) + 1) if index else 1
+    # Count folders too: an interrupted run can leave a version folder that is not in the index.
+    used = [v["model_version"] for v in index]
+    used += [int(p.name[1:]) for p in model_dir.glob("v*") if p.name[1:].isdigit()]
+    version = max(used, default=0) + 1
 
     # registry keys come last so model metadata can never overwrite them
     meta = {"name": name, **(metadata or {}), "model_version": version,

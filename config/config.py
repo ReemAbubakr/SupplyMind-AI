@@ -41,6 +41,8 @@ DB_CONFIG = {
     "database": os.getenv("DB_NAME", "Adventureworks"),
     "user": os.getenv("DB_USER", "postgres"),
     "password": os.getenv("DB_PASSWORD", ""),
+    # fail fast instead of hanging when the server is unreachable
+    "connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
 }
 
 # ==========================================================

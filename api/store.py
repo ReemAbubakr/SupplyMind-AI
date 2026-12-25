@@ -63,18 +63,34 @@ class Store:
         return self
 
     def _load(self) -> None:
+        """Read everything first, then swap it in, so a failed load keeps the previous results intact."""
         log.info("Loading pipeline outputs and model artifacts")
-        self.forecast = _csv(OUTPUT_DIR / "forecasting" / "demand_forecast.csv").set_index("productid")
-        self.inventory = _csv(OUTPUT_DIR / "inventory" / "inventory_recommendations.csv").set_index("productid")
-        self.alerts = _csv(OUTPUT_DIR / "inventory" / "alerts.csv")
-        self.customers = _csv(OUTPUT_DIR / "segmentation" / "customer_segments.csv").set_index("customerid")
-        self.products = _csv(FEATURE_DIR / "products" / "product_features.csv").set_index("productid")
-        self.baskets = _csv(FEATURE_DIR / "products" / "order_baskets.csv", parse_dates=["orderdate"]).sort_values("orderdate")
+        try:
+            loaded = self._read()
+        except NotReady:
+            raise
+        except Exception as exc:   # unreadable file, or a model saved by incompatible library versions
+            log.exception("Could not load the pipeline results")
+            raise NotReady("a result or model file could not be read") from exc
+        for name, value in loaded.items():
+            setattr(self, name, value)
+
+    @staticmethod
+    def _read() -> dict:
+        products = FEATURE_DIR / "products"
         if not (ARTIFACT_DIR / "product_recommender.pkl").exists():
             raise NotReady("missing product_recommender.pkl")
-        self.recommender = load_model("product_recommender")
-        self.metrics = {m: json.loads(p.read_text()) for m in MODULES
-                        if (p := OUTPUT_DIR / m / "metrics.json").exists()}
+        return {
+            "forecast": _csv(OUTPUT_DIR / "forecasting" / "demand_forecast.csv").set_index("productid"),
+            "inventory": _csv(OUTPUT_DIR / "inventory" / "inventory_recommendations.csv").set_index("productid"),
+            "alerts": _csv(OUTPUT_DIR / "inventory" / "alerts.csv"),
+            "customers": _csv(OUTPUT_DIR / "segmentation" / "customer_segments.csv").set_index("customerid"),
+            "products": _csv(products / "product_features.csv").set_index("productid"),
+            "baskets": _csv(products / "order_baskets.csv", parse_dates=["orderdate"]).sort_values("orderdate"),
+            "metrics": {m: json.loads(p.read_text()) for m in MODULES
+                        if (p := OUTPUT_DIR / m / "metrics.json").exists()},
+            "recommender": load_model("product_recommender"),
+        }
 
     # ---- model information ------------------------------------------------------------------
     def model_info(self, module: str) -> dict:

@@ -65,7 +65,10 @@ def _forecast(pid: int, row: pd.Series) -> Forecast:
 
 @app.get(f"{PREFIX}/health", response_model=Health, tags=["system"])
 def health():
-    finished = json.loads(STATE_FILE.read_text()).get("finished_at") if STATE_FILE.exists() else None
+    try:
+        finished = json.loads(STATE_FILE.read_text()).get("finished_at")
+    except (FileNotFoundError, ValueError):     # never ran, or the file is being rewritten
+        finished = None
     return Health(status="ok" if finished else "no results yet", results_updated=finished)
 
 
@@ -125,7 +128,7 @@ def inventory_recommendation(product_id: int):
         current_stock=r["current_stock"], forecast_demand=r["forecast_demand"],
         safety_stock=_clean(r["safety_stock"]), reorder_point=_clean(r["reorder_point"]),
         recommended_order=int(r["recommended_order"]), order_value=_clean(r["order_value"]),
-        lead_time_days=_clean(r["lead_time_days"]), lead_time_source=r.get("lead_time_source"), reason=r["reason"],
+        lead_time_days=_clean(r["lead_time_days"]), lead_time_source=_clean(r.get("lead_time_source")), reason=r["reason"],
     ))
 
 

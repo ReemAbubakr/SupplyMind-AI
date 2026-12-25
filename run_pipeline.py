@@ -4,6 +4,7 @@ SupplyMind-AI — run the whole pipeline end to end.
     python run_pipeline.py                     # everything (needs PostgreSQL)
     python run_pipeline.py --skip-etl          # start from existing raw CSVs
     python run_pipeline.py --skip-db-load      # don't write results to the ai schema
+    python run_pipeline.py --skip-etl --skip-db-load   # no database at all
     python run_pipeline.py --from forecasting  # resume from a stage
     python run_pipeline.py --list              # show stages
     python run_pipeline.py --watch 15          # keep results up to date: check the database
@@ -19,6 +20,8 @@ import json
 import sys
 import time
 from datetime import datetime
+
+import psycopg2
 
 from config.config import OUTPUT_DIR, RAW_DIR
 
@@ -70,11 +73,12 @@ def read_state() -> dict:
         return {}
 
 
-def write_state() -> None:
+def write_state(fingerprint: str | None = None) -> None:
+    """Tell the dashboard and API that new results are ready. Default fingerprint: the current raw data."""
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps({
         "finished_at": datetime.now().isoformat(timespec="seconds"),
-        "data_fingerprint": data_fingerprint(),
+        "data_fingerprint": data_fingerprint() if fingerprint is None else fingerprint,
     }, indent=2))
 
 
@@ -83,13 +87,22 @@ def run_stages(stages) -> None:
     for i, (name, description, module_name) in enumerate(stages, start=1):
         print(f"\n{'#' * 70}\n# [{i}/{len(stages)}] {description} ({name})\n{'#' * 70}")
         started = time.time()
+        if name == "load_db" and i > 1:
+            # The result files are complete, so publish them even if the database write fails. The
+            # old fingerprint stays until the run finishes, so --watch retries the failed write.
+            write_state(read_state().get("data_fingerprint", ""))
         try:
             run_stage(module_name)
-        except Exception as exc:
-            if name in DB_STAGES and "connect" in str(exc).lower():
-                raise SystemExit(f"\nCould not connect to PostgreSQL: {exc}\n"
-                                 "Check .env, or rerun with --skip-etl / --skip-db-load.") from exc
-            raise
+        except psycopg2.OperationalError as exc:
+            if name not in DB_STAGES:
+                raise
+            hint = ("The model results are saved and visible in the dashboard; only the copy in the ai schema "
+                    "is missing. Retry with --from load_db." if name == "load_db" and i > 1 else
+                    "Check .env, or run without a database: --skip-etl --skip-db-load.")
+            raise SystemExit(f"\nPostgreSQL is not available: {exc}\n{hint}") from exc
+        except FileNotFoundError as exc:
+            raise SystemExit(f"\nStage '{name}' is missing an input: {exc}\n"
+                             "Run the earlier stages first (python run_pipeline.py --list).") from exc
         print(f"-> {name} done in {time.time() - started:.1f}s")
 
     write_state()

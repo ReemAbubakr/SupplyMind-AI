@@ -102,3 +102,22 @@ def test_missing_results_give_503(monkeypatch):
     monkeypatch.setattr(store, "ensure_loaded", not_ready)
     response = TestClient(main.app).get("/api/v1/forecast/10")
     assert response.status_code == 503 and "Run the pipeline" in response.json()["detail"]
+
+
+def test_unreadable_model_gives_503_and_keeps_details_in_the_log(monkeypatch):
+    from api.store import Store
+
+    def broken():
+        raise ModuleNotFoundError("secret/path/model.pkl")
+    fresh = Store()
+    monkeypatch.setattr(Store, "_read", staticmethod(broken))
+    monkeypatch.setattr(main, "store", fresh)
+    response = TestClient(main.app).get("/api/v1/forecast/10")
+    assert response.status_code == 503 and "secret" not in response.text
+
+
+def test_health_survives_a_half_written_state_file(tmp_path, monkeypatch):
+    state = tmp_path / "pipeline_state.json"
+    state.write_text("{")
+    monkeypatch.setattr(main, "STATE_FILE", state)
+    assert TestClient(main.app).get("/api/v1/health").json() == {"status": "no results yet", "results_updated": None}

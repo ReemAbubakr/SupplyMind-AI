@@ -28,9 +28,9 @@ MODELS = {
     "inventory": ("Inventory Optimizer", "Safety stock, reorder point and EOQ recommendations",
                   "Statistical inventory policy (z-score safety stock + EOQ)", None),
     "segmentation": ("Customer Segmenter", "Behavioural customer segments and churn risk",
-                     "K-Means on log RFM features", "customer_segmentation"),
+                     "K-Means segments + churn model per customer type", "customer_segmentation"),
     "recommendation": ("Product Recommender", "Frequently bought together / next purchase",
-                       "Item-item CF blended with popularity", None),
+                       "Item-item CF blended with recent popularity", "product_recommender"),
 }
 
 
@@ -77,13 +77,16 @@ def main():
 
             model_ids, prediction_ids = {}, {}
             for module, (name, purpose, algorithm, artifact) in MODELS.items():
-                trained = now
+                trained, model_version = now, version
                 if artifact and (ARTIFACT_DIR / f"{artifact}.json").exists():
-                    trained = json.loads((ARTIFACT_DIR / f"{artifact}.json").read_text())["trained_at"]
+                    meta = json.loads((ARTIFACT_DIR / f"{artifact}.json").read_text())
+                    trained = meta["trained_at"]
+                    # same version number as the model registry and the API
+                    model_version = f"v{meta['model_version']}" if meta.get("model_version") else version
                 cur.execute(
                     "INSERT INTO ai.aimodel (name, purpose, algorithm, version, status, trainingdate, lastinference) "
                     "VALUES (%s, %s, %s, %s, 'Active', %s, %s) RETURNING modelid",
-                    (name, purpose, algorithm, version, trained, now),
+                    (name, purpose, algorithm, model_version, trained, now),
                 )
                 model_ids[module] = cur.fetchone()[0]
 

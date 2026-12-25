@@ -205,3 +205,12 @@ def test_model_registry_keeps_every_version(tmp_path, monkeypatch):
     assert utils.load_model("demo") == {"weights": 2}               # current = newest
     assert utils.load_model("demo", version=1) == {"weights": 1}
     assert utils.model_metadata("demo")["model_version"] == 2
+
+
+def test_registry_recovers_from_an_interrupted_save(tmp_path, monkeypatch):
+    from models import utils
+    monkeypatch.setattr(utils, "ARTIFACT_DIR", tmp_path)
+    monkeypatch.setattr(utils, "REGISTRY_DIR", tmp_path / "registry")
+    (tmp_path / "registry" / "m" / "v1").mkdir(parents=True)       # folder without an index entry
+    utils.save_model({"a": 1}, "m")
+    assert utils.model_metadata("m")["model_version"] == 2 and utils.load_model("m", version=2) == {"a": 1}
