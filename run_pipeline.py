@@ -26,7 +26,7 @@ import psycopg2
 from config.config import OUTPUT_DIR, RAW_DIR
 
 STAGES = [
-    ("etl", "Extract AdventureWorks tables to CSV", "scripts.run_etl"),
+    ("etl", "Extract the source tables to CSV", "scripts.run_etl"),
     ("process", "Clean raw data", "scripts.process_data"),
     ("validate", "Validate processed data", "scripts.validate_data"),
     ("profile", "Profile processed data", "scripts.profile_data"),

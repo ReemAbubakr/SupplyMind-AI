@@ -11,7 +11,7 @@ Table-specific rules:
     sales        parse dates, booleans -> 0/1, drop lines with qty <= 0 or
                  negative price, recompute missing line totals
     inventory    negative quantities clipped to 0
-    customers    customer_type = Store / Individual
+    customers    customer_type from the store number, for extracts made before the contract had this column
     territories  nothing extra
 
 Every rule that changes rows is logged, so the effect is visible.
@@ -19,7 +19,10 @@ Every rule that changes rows is logged, so the effect is visible.
 
 import pandas as pd
 
-from config.config import PROCESSED_DIR, RAW_DIR
+from config.config import DATA_SOURCE, PROCESSED_DIR, RAW_DIR
+from ingestion.adventureworks import customer_type
+from ingestion.contract import TABLES, complete, missing_tables, problems
+from ingestion.publish import ContractError, check_source
 
 BOOL_MAP = {"true": 1, "false": 0, "t": 1, "f": 0, "1": 1, "0": 0, "True": 1, "False": 0}
 
@@ -88,10 +91,8 @@ def clean_inventory(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_customers(df: pd.DataFrame) -> pd.DataFrame:
-    if "storeid" in df:
-        df["customer_type"] = df["storeid"].notna().map({True: "Store", False: "Individual"})
-    else:
-        df["customer_type"] = "Individual"
+    if "customer_type" not in df:
+        df["customer_type"] = customer_type(df)
     return df
 
 
@@ -103,10 +104,25 @@ TABLE_RULES = {
 }
 
 
+def check_contract(csv_files) -> None:
+    """Stop before anything is cleaned when an extract cannot be used. Also covers files put there by hand."""
+    found = missing_tables({f.stem for f in csv_files})
+    for file in csv_files:
+        if file.stem in TABLES:
+            df = pd.read_csv(file, dtype=str)
+            if file.stem == "customers" and "customer_type" not in df and "storeid" in df:
+                df["customer_type"] = customer_type(df)
+            found += problems(file.stem, df)
+    if found:
+        raise ContractError(found)
+
+
 def process(csv_file):
     print(f"\nProcessing {csv_file.name}")
     df = pd.read_csv(csv_file)
     df = clean_dataframe(df)
+    if csv_file.stem in TABLES:
+        df = complete(csv_file.stem, df)
 
     rule = TABLE_RULES.get(csv_file.stem)
     if rule:
@@ -123,6 +139,10 @@ def main():
     csv_files = sorted(RAW_DIR.glob("*.csv"))
     if not csv_files:
         raise FileNotFoundError(f"No raw CSVs in {RAW_DIR}. Run the ETL first.")
+    check_source(DATA_SOURCE)
+    check_contract(csv_files)
+    for name in set(TABLES) - {f.stem for f in csv_files}:      # left over from an earlier run
+        (PROCESSED_DIR / f"{name}.csv").unlink(missing_ok=True)
 
     for file in csv_files:
         process(file)

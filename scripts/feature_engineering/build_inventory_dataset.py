@@ -53,7 +53,7 @@ Z_90 = 1.2816  # standard-normal 90th percentile
 def add_lead_times(df: pd.DataFrame, lead_times: pd.DataFrame | None = None) -> pd.DataFrame:
     """
     Lead time in days per product, and its standard deviation, from observed data when available
-    (database/sql/extract_lead_times.sql):
+    (the lead_times table, docs/Data_Contract.md):
 
         manufactured   median work-order duration; sigma from the p90 - p50 spread
         purchased      median vendor average lead time across vendors; sigma 0 (not recorded)

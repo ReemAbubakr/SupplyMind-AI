@@ -46,6 +46,13 @@ DB_CONFIG = {
 }
 
 # ==========================================================
+# Data source (ingestion/, docs/Data_Contract.md)
+# ==========================================================
+
+DATA_SOURCE = os.getenv("DATA_SOURCE", "").strip().lower() or "adventureworks"    # or "csv"
+DATA_SOURCE_DIR = os.getenv("DATA_SOURCE_DIR", "").strip()                         # folder of the CSV exports
+
+# ==========================================================
 # Data preparation
 # ==========================================================
 
@@ -102,8 +109,10 @@ REBUY_FOR_STORES = True               # resellers re-order: put their past produ
 # ==========================================================
 
 # Reseller orders dated the 1st belong to the replenishment cycle of the previous month
-# (docs/Database_Analysis.md section 4). False = calendar month of the order date.
-DEMAND_REBUCKET_RESELLER_DAY1 = True
+# (docs/Database_Analysis.md section 4). False = calendar month of the order date. This is a habit of AdventureWorks,
+# so other sources use the calendar month unless RESELLER_DAY1_CLOSES_MONTH=true is set.
+DEMAND_REBUCKET_RESELLER_DAY1 = (os.getenv("RESELLER_DAY1_CLOSES_MONTH", "").strip().lower()
+                                 or str(DATA_SOURCE == "adventureworks").lower()) == "true"
 FORECAST_VALIDATION_ORIGINS = 6       # rolling origins used for every choice (model, intervals)
 FORECAST_TEST_ORIGINS = 6             # last origins: final scores only
 FORECAST_INTERVAL_ORIGINS = 6         # latest backtest months that calibrate the prediction interval

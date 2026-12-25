@@ -200,6 +200,8 @@ def optimise(df: pd.DataFrame, service_level_z: float = SERVICE_LEVEL_Z, vendor_
     df["agrees_with_aw_reorder_point"] = (
         (stock <= df["reorderpoint"]) == needs_order
     ).astype(int)
+    if df["reorderpoint"].isna().any():         # the source system has no reorder point to compare with
+        df["agrees_with_aw_reorder_point"] = df["agrees_with_aw_reorder_point"].where(df["reorderpoint"].notna())
     return df
 
 
@@ -296,6 +298,7 @@ def main():
     ).reset_index().sort_values("products", ascending=False)
 
     active = df[~df["status"].isin(["Inactive", "Component", "Discontinued"])]
+    agreement = active["agrees_with_aw_reorder_point"].mean()
     metrics = {
         "products_evaluated": int(len(active)),
         "components_excluded": int((df["status"] == "Component").sum()),
@@ -304,7 +307,7 @@ def main():
         "total_order_value": float(df["order_value"].sum()),
         "total_excess_value": float(df["excess_value"].sum()),
         "stock_value": float((df["current_stock"] * df["standardcost"]).sum()),
-        "agreement_with_aw_reorder_points": float(active["agrees_with_aw_reorder_point"].mean()),
+        "agreement_with_aw_reorder_points": None if pd.isna(agreement) else float(agreement),
         "service_level_z": SERVICE_LEVEL_Z,
         "service_level_backtest": backtest_service_level(),
     }
@@ -326,8 +329,8 @@ def main():
         f"- Recommended purchase/production value: **${metrics['total_order_value']:,.0f}**",
         f"- Excess stock value (overstock + dead + discontinued stock): **${metrics['total_excess_value']:,.0f}** "
         f"of ${metrics['stock_value']:,.0f} total stock value",
-        f"- Agreement with AdventureWorks' own reorder decision (order / don't order) on "
-        f"active finished goods: {metrics['agreement_with_aw_reorder_points']:.0%}",
+        "- Agreement with the source system's own reorder decision (order / don't order) on active finished goods: "
+        + ("not available, it has no reorder points" if pd.isna(agreement) else f"{agreement:.0%}"),
         (f"- Safety-stock backtest on {backtest['product_months']:,} held-out product-months: forecast + safety "
          f"buffer covered actual demand **{backtest['achieved']:.1%}** of the time (target {backtest['target']:.1%}; "
          f"smaller products {backtest['achieved_small_products']:.1%}, larger {backtest['achieved_large_products']:.1%})"

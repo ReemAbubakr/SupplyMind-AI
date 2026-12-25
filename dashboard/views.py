@@ -406,8 +406,9 @@ def inventory():
             "productid": Number("ID", format="%d"), "name": "Product", "location_name": "Area", "shelf": "Shelf", "bin": "Bin",
             "quantity": Number("Units", format="%d")}, key="inventory_places", download="storage_places.csv", height=320)
     st.caption(f"{m['components_excluded']} manufacturing components get no recommendation: their demand comes from the "
-               f"bill of materials, not from sales orders. The order decision matches AdventureWorks' own reorder "
-               f"points for {percent(m['agreement_with_aw_reorder_points'])} of products.")
+               f"bill of materials, not from sales orders."
+               + (f" The order decision matches the reorder points of the source system for {percent(share)} of products."
+                  if (share := m["agreement_with_aw_reorder_points"]) is not None else ""))
 
 
 # =============================================================================================
