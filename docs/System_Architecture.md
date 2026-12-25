@@ -69,7 +69,9 @@
 | Research | `experiments/` | `experiments/results/` (stage tables, run registry, predictions) |
 | Monitoring | `models/monitoring.py` | `outputs/monitoring/` (metric history per run, health checks shown on the dashboard) |
 | Persistence | `scripts/load_ai_results.py`, `database/sql/ai_schema.sql` | `ai.*` tables (design: `database/erd/ai_erd.dml`) |
-| Presentation | `dashboard/` | Streamlit web app: `app.py` navigation, `views.py` pages, `profiles.py` role views, `data.py` file access and derived figures, `components.py` shared UI, `theme.py` + `style.css` look |
+| Presentation | `dashboard/` | Streamlit web app: `app.py` navigation, `views.py` and `workflows.py` pages, `profiles.py` roles, `assistant.py` questions, `data.py` file access and derived figures, `components.py` shared UI, `theme.py` + `style.css` look |
+| Decisions | `database/decisions.py`, `database/sql/ai_decisions.sql` | `ai.decision`, append-only audit log |
+| Roles | `config/roles.py` | shared by the dashboard and `GET /roles/{role}/summary` |
 | Orchestration | `run_pipeline.py` | runs every stage in order |
 
 ## Design decisions
@@ -93,3 +95,9 @@
   (checked: validation WAPE 0.2947 in the lab, 0.2946 from the production class).
 - **Test set used once.** All choices (features, model, ensemble, intervals, churn estimator) are made on
   validation windows; `experiments/results/registry.jsonl` records every test-split run.
+- **Roles select, they do not protect.** Neither the dashboard nor the API has a sign-in. Until one exists, the API has
+  no write or training endpoint, and the decision log stores names as typed.
+- **No scheduler in the project.** `--watch` and the explicit command cover local use; unattended runs belong to the
+  operating system's scheduler. An HTTP trigger would need authentication first.
+- **No language model.** "Ask the data" answers from fixed rules behind a small interface (`dashboard/assistant.py`).
+  A provider can be added there once one is configured, with its key in `.env` and its answers checked against the data.

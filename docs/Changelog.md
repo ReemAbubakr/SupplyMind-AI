@@ -1,5 +1,27 @@
 # Changelog
 
+## December 2026: Roles, decisions, what-if and tighter forecasts
+
+### Added
+- **Roles:** Inventory Planner, Procurement & Finance, Account & Growth Manager, MLOps / Data Lead. They replace the five
+  earlier role views; old links (`?view=buyer`) still work. The role stays in the address after a refresh.
+- **Decisions:** approve, defer or reject recommended orders and flag customers at risk, with undo and full history in
+  PostgreSQL (`ai.decision`). More than ten items at once need a confirmation.
+- **What-if:** order plan for another service level or a vendor delay, in the dashboard and the API.
+- **Ask the data:** rule-based, read-only answers with their source, limited to the topics of the role.
+- **API:** `/roles`, `/roles/{role}/summary`, `/inventory/what-if`. Existing endpoints are unchanged.
+- **Metrics summary** (`reports/metrics_summary.md`) and `outputs/monitoring/validation.json` on every pipeline run.
+
+### Changed (Experiment_Report.md, sections 10 to 13)
+- **Forecast ranges** are recalibrated on the latest months and scaled by volume: 85% coverage instead of 94% (target 80%),
+  55% narrower.
+- **Safety stock** uses the buffer that covered 95% of past errors: backtested service level 95.7% (was 98.4%, target 95.1%)
+  with 41% less buffer. Recommended orders fall from $0.70M to $0.58M.
+- **Online demand** is adjusted for the days in the month: test WAPE 17.8% → 17.5%.
+
+### Tested and not adopted
+- Purchase-timing churn models, metadata recommendations for new products, and five of the six shared demand signals.
+
 ## December 2026: Dashboard redesign and reliability
 
 ### Dashboard

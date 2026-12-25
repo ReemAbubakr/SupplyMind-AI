@@ -42,10 +42,10 @@
 - Forecasting v2, observed lead times, churn and segmentation checks, model registry, FastAPI service
 
 ## Next ideas ⬜
-- Sign-in with real per-role permissions and approval limits (role views only change the display)
+- Sign-in with real per-role permissions and approval limits (roles only change the display)
 - Docker Compose (PostgreSQL + pipeline + dashboard)
 - Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand
 - Cloud deployment (Streamlit Community Cloud / Azure / AWS)
-- Rolling interval calibration (current 80% intervals cover 94%)
+- A model-backed provider for "Ask the data", once one is configured
 - Shrink forecasts for near-dead products; re-test Chronos-2 with covariates
