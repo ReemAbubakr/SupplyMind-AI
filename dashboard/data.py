@@ -12,7 +12,9 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from config.config import ARTIFACT_DIR, FEATURE_DIR, HOLDING_COST_RATE, OUTPUT_DIR, PROCESSED_DIR
+from config.config import ARTIFACT_DIR, FEATURE_DIR, HOLDING_COST_RATE, OUTPUT_DIR, PROCESSED_DIR, REPORTS_DIR
+from dashboard import impact
+from dashboard.impact import Impact
 
 STATE_FILE = OUTPUT_DIR / "pipeline_state.json"   # written by run_pipeline.py when results are ready
 
@@ -121,6 +123,21 @@ def inventory() -> pd.DataFrame:
     return by_priority(df)
 
 
+def reorder_queue() -> pd.DataFrame:
+    """Recommended orders, one row per product: id, name, quantity, value and the facts to store with a decision."""
+    df = inventory()
+    df = df[df["recommended_order"] > 0]
+    return pd.DataFrame({"id": df["productid"], "name": df["name"], "quantity": df["recommended_order"].astype(int),
+                         "value": df["order_value"], "priority": df["priority"], "status": df["status"],
+                         "current_stock": df["current_stock"], "lead_time_days": df["lead_time_days"]}).reset_index(drop=True)
+
+
+def reorder_impact() -> Impact | None:
+    """What the recorded order decisions add up to, or None when the decision log cannot be read."""
+    found = decisions("reorder")
+    return None if found is None else impact.reorder_impact(reorder_queue(), found[0], results_time())
+
+
 def product_details() -> pd.DataFrame:
     """Every stocked or sold product with its price, margin and observed lead-time facts."""
     extra = products()[["productid", "productnumber", "listprice", "margin", "total_revenue", "makeflag"]]
@@ -205,10 +222,39 @@ def health() -> dict:
     return _read_json(path, _modified(path))
 
 
+VALIDATION_FILE = "database/data/outputs/monitoring/validation.json"
+
+
+class UnreadableResults(Exception):
+    """A result file exists but its content cannot be used."""
+
+
 def validation() -> dict:
-    """Summary of the data validation, written by scripts/validate_data.py."""
+    """
+    Summary of the data validation, written by scripts/validate_data.py: run_at, checks, passed, errors, warnings and
+    `failed` (level, table, check, detail per check that did not pass). Raises MissingResults or UnreadableResults.
+    """
     path = OUTPUT_DIR / "monitoring" / "validation.json"
-    return _read_json(path, _modified(path))
+    try:
+        report = _read_json(path, _modified(path))
+        counts = {k: int(report[k]) for k in ("checks", "passed", "errors", "warnings")}
+        failed = [{k: str(f.get(k) or "") for k in ("level", "table", "check", "detail")} for f in report["failed"]]
+        ran = pd.Timestamp(report["run_at"]) if report.get("run_at") else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UnreadableResults(path.name) from exc
+    return {**counts, "failed": failed, "run_at": ran}
+
+
+def metrics_summary() -> pd.DataFrame:
+    """The results table of reports/metrics_summary.md: area, measure, result, compared_with."""
+    path = REPORTS_DIR / "metrics_summary.md"
+    _modified(path)
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")]
+            for line in path.read_text(encoding="utf-8").partition("## Results")[2].partition("\n## ")[0].splitlines()
+            if line.startswith("|")]
+    if len(rows) < 3 or any(len(r) != 4 for r in rows):
+        raise UnreadableResults(path.name)
+    return pd.DataFrame(rows[2:], columns=["area", "measure", "result", "compared_with"])
 
 
 def metrics_history() -> pd.DataFrame:

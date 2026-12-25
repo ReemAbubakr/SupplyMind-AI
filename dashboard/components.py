@@ -113,7 +113,7 @@ def guarded(page):
                     "- with the database: `python run_pipeline.py`\n"
                     "- from existing extracts: `python run_pipeline.py --skip-etl --skip-db-load`",
                     icon=":material/hourglass_empty:")
-        except (KeyError, ValueError, OSError) as exc:    # truncated, outdated or locked result file
+        except (KeyError, ValueError, OSError, data.UnreadableResults) as exc:    # truncated, outdated or locked result file
             log.exception("Page %s could not be rendered", page.__name__)
             st.error("**These results could not be read.** A file may be incomplete, or written by an older version. "
                      "If a pipeline run is in progress, wait for it to finish; otherwise run `python run_pipeline.py` "

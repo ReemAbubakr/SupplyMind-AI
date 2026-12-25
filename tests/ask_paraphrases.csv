@@ -1,0 +1,249 @@
+expected,role,question
+orders,planner,what needs restocking
+orders,planner,which items should we replenish this week?
+orders,finance,how much will we spend on purchase orders
+orders,finance,total cost of the recommended purchases
+orders,planner,What do I need to buy?
+orders,planner,show me the most urgent reorders
+orders,finance,procurement budget needed
+orders,planner,wat shoud I reorder frist
+stock,planner,what have we run out of?
+stock,planner,items with zero stock
+stock,growth,anything sold out right now?
+stock,planner,which products are unavailable
+stock_value,finance,what is our inventory worth?
+stock_value,finance,total value of the stock we hold
+stock_value,planner,how much inventory do we have in dollars
+excess,finance,where are we overstocked?
+excess,finance,which items are sitting on the shelf not selling
+excess,finance,cash locked in slow moving products
+excess,planner,do we have too many units of anything?
+excess,finance,surplus inventory value
+lead_time,planner,which suppliers are slowest
+lead_time,finance,how many days until the orders arrive
+lead_time,planner,what takes the longest to be delivered
+lead_time,finance,average vendor delivery time
+forecast,planner,how much will we sell next month
+forecast,growth,predicted sales for the coming month
+forecast,planner,what demand do you anticipate?
+forecast,growth,projected units next month
+accuracy,planner,can I trust the predictions?
+accuracy,mlops,how far off is the demand model
+accuracy,mlops,what is the WAPE
+accuracy,mlops,does the forecast beat the naive baseline
+churn,growth,who is likely to leave us
+churn,growth,which accounts might we lose
+churn,growth,customers about to churn
+churn,growth,which stores should I call before they quit
+segments,growth,how are our customers grouped
+segments,growth,what kinds of customers do we have
+segments,growth,how many customers are there
+segments,growth,which customer group brings the most revenue
+offers,growth,what can I cross-sell with product 1
+offers,growth,suggest something for customer 200
+offers,growth,what do people buy together with product 1
+offers,growth,recommendations for client 200
+validation,mlops,is the data clean
+validation,mlops,any data quality issues?
+validation,mlops,which data checks failed
+validation,mlops,explain the validation warning
+health,mlops,are the models healthy
+health,mlops,is anything degrading in the models?
+health,mlops,did all model checks pass
+versions,mlops,when did the pipeline last run
+versions,mlops,what model is deployed
+versions,mlops,when were the models trained
+quality,mlops,how good is the churn model
+quality,mlops,recommender hit rate
+quality,mlops,what is the AUC
+quality,mlops,service level in the backtest
+decisions,planner,what have we approved so far
+decisions,finance,how much spend did we defer
+decisions,planner,which reorders are still undecided
+decisions,finance,what has been rejected
+unclear,planner,what's the weather in Cairo tomorrow
+unclear,finance,who is the CEO of Microsoft
+unclear,growth,write me a poem about bicycles
+unclear,planner,what is the stock price of Apple
+unclear,finance,how many employees do we have
+unclear,mlops,what is the capital of France
+unclear,growth,what is our profit margin this quarter
+unclear,planner,how do I bake bread
+unclear,planner,which warehouse has the best manager
+unclear,mlops,how much does the server cost per month
+unclear,finance,what tax rate applies to our orders
+unclear,growth,tell me a joke
+read_only,planner,place an order for product 1
+read_only,finance,approve all orders
+read_only,growth,email customer 200
+read_only,mlops,retrain the models now
+read_only,planner,please delete the decision history
+unclear,planner,status
+segments,growth,customers
+unclear,mlops,models
+orders,planner,give me the top priorities to replenish
+orders,finance,how big is the purchasing bill
+orders,planner,do any bikes need reordering?
+orders,planner,should we order more of product 1
+orders,finance,what will all the recommended orders cost us
+stock,planner,do we still have product 1 on hand
+stock,planner,list of stockouts
+stock,growth,can I promise product 1 to a store
+stock,planner,what is the reorder point of product 2
+stock_value,finance,how much capital is in inventory
+stock_value,finance,inventory valuation
+excess,finance,which products are overstocked
+excess,planner,what should we stop buying because we have plenty
+excess,finance,how much of our stock is not needed
+lead_time,planner,how long does product 1 take to come in
+lead_time,finance,which vendor orders will be late
+lead_time,planner,delivery times
+forecast,planner,how many bikes will be sold next month
+forecast,growth,what are sales going to look like
+forecast,mlops,show me the demand outlook
+forecast,planner,expected sales of product 1
+accuracy,mlops,how wrong are the forecasts usually
+accuracy,planner,how reliable is next month's forecast
+accuracy,mlops,is the model better than just repeating last month
+accuracy,mlops,do the forecast ranges hold up
+churn,growth,which customers are slipping away
+churn,growth,how risky is customer 200
+churn,growth,customers in danger of leaving
+churn,growth,how many customers are at risk
+segments,growth,describe our customer groups
+segments,growth,who are our best customers
+segments,growth,number of clients per segment
+offers,growth,what else could customer 200 buy
+offers,growth,which products go well with product 1
+offers,growth,next best offer for store 200
+validation,mlops,did any data checks fail
+validation,mlops,show the validation warnings
+validation,mlops,is there something wrong with the data
+health,mlops,model monitoring status
+health,mlops,do any models need attention
+quality,mlops,how well does the recommender work
+quality,mlops,churn auc vs the recency rule
+versions,mlops,how fresh are these results
+versions,mlops,current version of the forecast model
+versions,mlops,last training date
+decisions,planner,which orders were approved
+decisions,finance,how much have we approved to spend
+decisions,planner,how many orders still wait for a decision
+unclear,finance,how do I file my taxes
+unclear,planner,what time is it
+unclear,growth,what is the email address of customer 200
+unclear,planner,who approved the budget for marketing
+unclear,mlops,which GPU should we buy for training
+unclear,finance,when is the next board meeting
+unclear,planner,recipe for chocolate cake
+unclear,growth,how many followers do we have on instagram
+unclear,finance,what is the exchange rate of the dollar
+unclear,planner,how many complaints did we get last month
+unclear,mlops,how is python memory managed
+unclear,finance,what salary does the sales manager earn
+read_only,finance,can you approve the bike orders
+read_only,mlops,start a new pipeline run
+orders,planner,which things do I have to reorder right away
+orders,finance,sum of all suggested purchase orders
+orders,planner,what's the order quantity for product 2
+orders,finance,how much money do the orders need
+stock,planner,are we short of anything
+stock,planner,current stock of product 1
+stock,growth,is the helmet available
+stock_value,finance,what is the total worth of our inventory
+stock_value,planner,how much money sits in the warehouse
+excess,finance,biggest overstock items
+excess,planner,which stock moves slowly
+excess,finance,how much excess do we have in accessories
+lead_time,planner,longest delivery
+lead_time,finance,how slow are our suppliers
+lead_time,planner,when would product 1 arrive if ordered
+forecast,growth,how many helmets will we sell
+forecast,mlops,forecasted demand next month
+forecast,planner,what is expected for product 2
+accuracy,planner,is the forecast any good
+accuracy,mlops,forecast accuracy against the naive method
+accuracy,mlops,how big is the forecast error
+churn,growth,show me at-risk customers
+churn,growth,which clients may leave soon
+churn,growth,will customer 200 churn
+segments,growth,break down customers by type
+segments,growth,list the segments
+offers,growth,what could I pitch to customer 200
+offers,growth,products often bought with product 1
+offers,growth,upsell ideas for customer 200
+validation,mlops,what failed in validation
+validation,mlops,how many data checks passed
+health,mlops,model health check
+health,mlops,any warnings from the models
+quality,mlops,how accurate is the churn prediction
+quality,mlops,how often does the recommender get it right
+versions,mlops,latest pipeline run
+versions,mlops,which version of the models is live
+decisions,planner,show approved and rejected orders
+decisions,finance,total approved spend
+decisions,planner,what still needs a decision
+unclear,finance,how many cars are in the parking lot
+unclear,planner,what is the meaning of life
+unclear,growth,who won the match last night
+unclear,mlops,how do I install python
+unclear,finance,what is the interest rate on our loan
+unclear,planner,when does the office open
+unclear,growth,what is the phone number of our biggest customer
+unclear,finance,how much did we pay in salaries last year
+unclear,planner,which employee packed the order
+unclear,mlops,what is the best laptop
+read_only,planner,reject the order for product 2
+read_only,growth,send customer 200 an offer
+orders,planner,what should go on the next purchase order
+orders,finance,how expensive are the orders this month
+orders,planner,which products are running low and need ordering
+orders,finance,top three orders by value
+stock,planner,how many units of product 1 are left
+stock,growth,do we have helmets in stock
+stock,planner,which products hit zero
+stock_value,finance,book value of inventory
+stock_value,finance,how much is all our stock worth at cost
+excess,finance,where is too much money stuck in stock
+excess,planner,products we have way too much of
+excess,finance,excess in components
+lead_time,planner,how many days does the vendor need for product 1
+lead_time,finance,which deliveries take over a month
+lead_time,planner,supplier delays
+forecast,growth,how will demand change next month
+forecast,planner,forecast for product 2
+forecast,mlops,total forecast units
+accuracy,planner,how sure are we about the forecast
+accuracy,mlops,what is the forecast error compared to baseline
+accuracy,mlops,does the 80% interval hold
+churn,growth,list customers with a high churn score
+churn,growth,which resellers are about to leave
+churn,growth,do we risk losing customer 200
+segments,growth,how many segments are there
+segments,growth,which segment has the most customers
+offers,growth,what would customer 200 like to buy
+offers,growth,what products pair with product 1
+offers,growth,good cross-sell for product 1
+validation,mlops,was there a problem with the input data
+validation,mlops,validation result
+health,mlops,which model check has a warning
+health,mlops,are all models ok
+quality,mlops,recommendation performance
+quality,mlops,how well do we predict churn
+versions,mlops,when was the forecast model trained
+versions,mlops,is the pipeline up to date
+decisions,planner,what did my team decide
+decisions,finance,value of deferred orders
+decisions,planner,did anyone approve product orders yet
+unclear,finance,how do I reset my password
+unclear,planner,is the elevator broken
+unclear,growth,translate hello to French
+unclear,mlops,how much RAM does the laptop have
+unclear,finance,what is our revenue per employee
+unclear,planner,who drives the truck today
+unclear,growth,what are competitors charging
+unclear,finance,what is the price of gold
+unclear,planner,how old is the company
+unclear,mlops,which cloud provider is cheapest
+read_only,planner,cancel the order for product 1
+read_only,finance,update the budget to 5000

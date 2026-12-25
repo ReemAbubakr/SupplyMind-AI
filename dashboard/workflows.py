@@ -7,11 +7,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from config.roles import ROLES
-from dashboard import data, profiles
+from dashboard import data, impact, profiles
 from dashboard.assistant import get_assistant
 from dashboard.components import chart, guarded, kpis, markdown_text, money, number, page_header, section, table
 from dashboard.theme import NEUTRAL, PRIMARY, finish_bars, horizontal_bars
-from dashboard.views import AT_RISK, SNAPSHOT_NOTE, Number
+from dashboard.views import AT_RISK, SNAPSHOT_NOTE, Number, decision_impact
 
 ACTION_LABEL = {"approved": "● Approved", "deferred": "◆ Deferred", "rejected": "▲ Rejected",
                 "flagged": "● Flagged", "withdrawn": "– Undone"}
@@ -77,11 +77,7 @@ def what_if():
 def _queue(kind: str) -> pd.DataFrame:
     """Open recommendations: id, name, quantity, value and the facts to store with a decision."""
     if kind == "reorder":
-        df = data.inventory()
-        df = df[df["recommended_order"] > 0]
-        return pd.DataFrame({"id": df["productid"], "name": df["name"], "quantity": df["recommended_order"].astype(int),
-                             "value": df["order_value"], "priority": df["priority"], "status": df["status"],
-                             "current_stock": df["current_stock"], "lead_time_days": df["lead_time_days"]}).reset_index(drop=True)
+        return data.reorder_queue()
     df = data.output("segmentation", "customer_segments.csv")
     df = df[df["churn_risk"] >= AT_RISK].sort_values("lifetime_value", ascending=False)
     return pd.DataFrame({"id": df["customerid"], "name": "Customer " + df["customerid"].astype(str), "value": df["lifetime_value"],
@@ -130,28 +126,29 @@ def decisions():
         # a toast, not a message in the page: it must not shift the panels below while they are in use
         st.toast(st.session_state.pop("_saved"), icon=":material/check_circle:")
 
-    queue, found = _queue(kind), data.decisions(kind)
+    found = data.decisions(kind)
     standing = found[0] if found else pd.DataFrame(columns=["itemid", "action", "decidedby", "decidedat", "resultsat", "quantity", "itemname"])
-    latest = standing.set_index("itemid")
-    queue["decision"] = queue["id"].map(latest["action"])
-    queue["decided_by"] = queue["id"].map(latest["decidedby"])
-    waiting = queue[queue["decision"].isna()]
+    queue = impact.with_state(_queue(kind), standing, data.results_time())
+    waiting, confirm = queue[queue["state"] == impact.OPEN], queue[queue["state"] == impact.CONFIRM]
 
     if found is None:
         _database_missing()
     else:
-        count = queue["decision"].value_counts()
-        kpis([{"label": "Waiting", "value": number(len(waiting)), "note": f"{money(waiting['value'].sum())} "
-               + ("order value" if reorder else "past revenue"), "state": "warning" if len(waiting) else "good"},
-              *([{"label": "Approved", "value": number(count.get("approved", 0)), "note": "Of the current recommendations"},
-                 {"label": "Deferred", "value": number(count.get("deferred", 0)), "note": "Look at these again"},
-                 {"label": "Rejected", "value": number(count.get("rejected", 0)), "note": "Will not be ordered"}] if reorder else
-                [{"label": "Flagged", "value": number(count.get("flagged", 0)), "note": "For follow-up"}])])
+        if reorder:
+            decision_impact("finance")
+        else:
+            kpis([{"label": "Waiting", "value": number(len(waiting)), "note": f"{money(waiting['value'].sum())} past revenue",
+                   "state": "warning" if len(waiting) else "good"},
+                  {"label": "Flagged", "value": number((queue["state"] == "flagged").sum()), "note": "For follow-up"},
+                  {"label": "To confirm", "value": number(len(confirm)), "note": "Flagged on earlier results",
+                   **({"state": "warning"} if len(confirm) else {})}])
         _decision_form(kind, queue, waiting)
 
     section("Recommended orders" if reorder else "Customers at risk")
-    show = st.radio("Show", ["Waiting", "Decided", "All"], horizontal=True, key=f"{kind}_show")
-    view = {"Waiting": waiting, "Decided": queue[queue["decision"].notna()], "All": queue}[show]
+    show = st.radio("Show", ["Waiting", "To confirm", "Decided", "All"], horizontal=True, key=f"{kind}_show",
+                    help="To confirm: decided on the results of another pipeline run. Decide again to confirm or change it.")
+    view = {"Waiting": waiting, "To confirm": confirm, "All": queue,
+            "Decided": queue[~queue["state"].isin([impact.OPEN, impact.CONFIRM])]}[show]
     columns = ({"name": "Product", "priority": "Priority", "status": "Status", "quantity": Number("Order quantity", format="%d"),
                 "value": Number("Order value", format="$%,.0f"), "current_stock": Number("In stock", format="%.0f"),
                 "lead_time_days": Number("Lead time (days)", format="%.0f")} if reorder else
@@ -161,7 +158,8 @@ def decisions():
     if view.empty:
         st.info("Nothing here right now." if show != "Waiting" else "Everything has a decision.", icon=":material/task_alt:")
     else:
-        table(view.assign(decision=view["decision"].map(ACTION_LABEL).fillna("Waiting"), decided_by=view["decided_by"].fillna("–")),
+        label = view["decision"].map(ACTION_LABEL).fillna("Waiting") + (view["state"] == impact.CONFIRM).map({True: ", earlier results", False: ""})
+        table(view.assign(decision=label, decided_by=view["decided_by"].astype(object).fillna("–")),
               {**columns, "decision": "Decision", "decided_by": "By"}, key=f"{kind}_queue", download=f"{kind}_queue.csv", height=380)
     if found is not None:
         _undo(kind, standing)
@@ -176,7 +174,8 @@ def _database_missing() -> None:
 def _decision_form(kind: str, queue: pd.DataFrame, waiting: pd.DataFrame) -> None:
     from database.decisions import ACTIONS
     names = queue.set_index("id")["name"]
-    options = [*waiting["id"], *queue.loc[queue["decision"].notna(), "id"]]
+    options = [*waiting["id"], *queue.loc[queue["state"] == impact.CONFIRM, "id"],
+               *queue.loc[~queue["state"].isin([impact.OPEN, impact.CONFIRM]), "id"]]
     reorder = kind == "reorder"
     if not options:
         return
@@ -205,7 +204,7 @@ def _decision_form(kind: str, queue: pd.DataFrame, waiting: pd.DataFrame) -> Non
                 st.error(f"Not saved: confirm that you want to decide {len(rows)} {unit[1]} at once.", icon=":material/error:")
                 return
             st.session_state["_who"] = who.strip()
-            items = [{"id": r["id"], "name": r["name"], "basis": _basis(r.drop(["decision", "decided_by"])),
+            items = [{"id": r["id"], "name": r["name"], "basis": _basis(r.drop(["decision", "decided_by", "approved_quantity", "current_run", "state"])),
                       "quantity": quantity if quantity is not None and len(rows) == 1 else r.get("quantity")}
                      for _, r in rows.iterrows()]
             _save(kind, action, items, who, note)
@@ -252,8 +251,8 @@ def ask():
     role = profiles.current()
     assistant = get_assistant()
     page_header("Ask the data", f"Quick answers from the current results, for the {ROLES[role]} view")
-    st.caption("Answers come from fixed rules over the pipeline's files, not from a language model. "
-               "Only questions like the examples are recognised. Nothing is saved or sent anywhere.")
+    st.caption("Your question is matched to a fixed list of topics and answered from the pipeline's files, not by a language "
+               "model. If the match is unclear, you are asked to rephrase. Nothing is saved or sent anywhere.")
     key = f"ask_{role}"
     example = st.selectbox("Examples", assistant.examples(role), index=None, key=f"{key}_example",
                            placeholder="Choose a question that works")
@@ -273,5 +272,7 @@ def ask():
     with st.container(border=True):
         section(question)
         st.markdown(markdown_text(answer.text))
+        if answer.topic and answer.topic != question:
+            st.caption(markdown_text(f"Understood as: {answer.topic}"))
         if answer.source:
             st.caption(f"Source: {answer.source}, results from {data.results_finished_at() or 'an unknown date'}")

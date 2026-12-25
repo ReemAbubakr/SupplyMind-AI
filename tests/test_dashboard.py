@@ -38,7 +38,7 @@ def no_database(monkeypatch):
 
 @pytest.fixture
 def empty(tmp_path, monkeypatch):
-    for name in ("OUTPUT_DIR", "FEATURE_DIR", "ARTIFACT_DIR", "PROCESSED_DIR"):
+    for name in ("OUTPUT_DIR", "FEATURE_DIR", "ARTIFACT_DIR", "PROCESSED_DIR", "REPORTS_DIR"):
         monkeypatch.setattr(data, name, tmp_path / name.lower())
     monkeypatch.setattr(data, "STATE_FILE", tmp_path / "pipeline_state.json")
     return tmp_path
@@ -276,7 +276,7 @@ def decision_log(monkeypatch):
         for i in items:
             rows.insert(0, dict(decisionid=len(rows), kind=kind, itemid=i["id"], itemname=i["name"], action=action,
                                 quantity=i.get("quantity"), note=note, decidedby=who, decidedat=pd.Timestamp.now(tz="UTC"),
-                                resultsat=results_at, basis=i.get("basis", {})))
+                                resultsat=results_at and results_at.replace(microsecond=0), basis=i.get("basis", {})))
         return len(items)
 
     def history(kind=None, limit=1000):
@@ -331,6 +331,95 @@ def test_deciding_many_items_at_once_needs_a_confirmation(results, decision_log,
     assert len(decision_log) == 2
 
 
+def finish(results, when: str) -> None:
+    """Write the time of the last finished run, as run_pipeline.py does."""
+    path = data.STATE_FILE
+    path.write_text(json.dumps({"finished_at": when}))
+
+
+def decide(action: str, item: int = 1) -> None:
+    app = render("decisions", "planner", "workflows")
+    app.multiselect(key="reorder_items").set_value([item]).run()
+    app.radio(key="reorder_action").set_value(action)
+    app.text_input(key="reorder_who").set_value("Reem")
+    app.button(key="FormSubmitter:reorder_form-Save decision").click().run()
+    assert not app.exception and app.toast
+
+
+@pytest.mark.parametrize("role", ["planner", "finance"])
+def test_decision_impact_follows_the_log(results, decision_log, role):
+    finish(results, "2026-12-20T10:00:00")
+    assert data.reorder_impact().value["open"] == 250
+    decide("approved"), decide("deferred", 2)
+    decide("approved")                                                      # deciding again does not count twice
+    page = text(render("overview", role))
+    assert "Approved spend" in page and "$200" in page and "Deferred spend" in page and "$50" in page
+    result = data.reorder_impact()
+    assert (result.approved_spend, result.count["approved"], result.high_open_value) == (200, 1, 50)
+    decisions.record("reorder", "withdrawn", [{"id": 1, "name": "Helmet"}], "Reem")
+    data.decisions.clear()                                                  # the page does this after an undo
+    assert data.reorder_impact().approved_spend == 0
+
+
+def test_a_new_run_makes_earlier_decisions_visibly_old(results, decision_log):
+    finish(results, "2026-12-20T10:00:00")
+    decide("approved")
+    finish(results, "2026-12-21T10:00:00")
+    home = render("overview", "finance")
+    assert any("1 order" in w.value and "earlier results" in w.value for w in home.warning)
+    assert data.reorder_impact().approved_spend == 0
+    page = render("decisions", "planner", "workflows")
+    page.radio(key="reorder_show").set_value("To confirm").run()
+    assert list(page.dataframe[0].value["decision"]) == ["● Approved, earlier results"]
+    decide("approved")                                                      # confirming moves it to the current run
+    assert data.reorder_impact().approved_spend == 200
+
+
+@pytest.mark.parametrize("role", ["planner", "finance"])
+def test_decision_impact_without_a_database_shows_no_figures(results, role):
+    app = render("overview", role)
+    assert any("Not available" in i.value and "PostgreSQL" in i.value for i in app.info)
+    assert "Approved spend" not in text(app)
+
+
+# ------------------------------------------------------------------------------- data validation
+
+def write_validation(results, **changes) -> None:
+    report = {"run_at": "2026-12-20T09:59:00", "checks": 12, "passed": 12, "errors": 0, "warnings": 0, "failed": [], **changes}
+    (results / "monitoring" / "validation.json").write_text(json.dumps(report))
+
+
+def test_a_validation_warning_is_shown_in_its_own_words(results):
+    write_validation(results, passed=11, warnings=1, failed=[
+        {"level": "WARN", "table": "shelves", "check": "every shelf is counted", "status": "FAIL", "detail": "7 shelves skipped"}])
+    app = render("overview", "mlops")
+    row = app.dataframe[0].value.iloc[0]
+    assert (row["level"], row["table"], row["check"], row["detail"]) == (
+        "◆ Warning", "shelves", "every shelf is counted", "7 shelves skipped")
+    assert any("validation.json" in c.value and "20 Dec 2026" in c.value for c in app.caption) and "11 of 12" in text(app)
+
+
+def test_passed_and_failed_validation_look_different(results):
+    write_validation(results)
+    assert any("All 12 data checks passed" in s.value for s in render("overview", "mlops").success)
+    write_validation(results, passed=11, errors=1, failed=[{"level": "ERROR", "table": "t", "check": "c", "detail": ""}])
+    app = render("overview", "mlops")
+    assert any("validation failed" in e.value for e in app.error) and app.dataframe[0].value["level"][0] == "▲ Error"
+
+
+@pytest.mark.parametrize("content", ["", "{", "[]", '{"checks": 3}', '{"checks": 1, "passed": 1, "errors": 0, "warnings": 0, "failed": [3]}'])
+def test_unreadable_validation_is_not_reported_as_missing_or_passed(results, content):
+    (results / "monitoring" / "validation.json").write_text(content)
+    app = render("overview", "mlops")
+    assert not app.exception and any("could not be read" in e.value for e in app.error) and not app.success
+    assert "Model checks" in text(app)                                      # the rest of the page still works
+
+
+def test_missing_validation_says_how_to_create_it(results):
+    app = render("overview", "mlops")
+    assert any("No data validation yet" in i.value for i in app.info) and not app.error
+
+
 # ------------------------------------------------------------------------------- assistant
 
 def test_answers_come_from_the_results_and_name_their_source(results):
@@ -342,6 +431,43 @@ def test_answers_come_from_the_results_and_name_their_source(results):
     assert "no orders" in ask("Is customer 999 at risk?", "growth").text
 
 
+SUMMARY = """# Metrics Summary
+
+## Results
+
+| Area | Measure | Result | Compared with |
+|---|---|---:|---|
+| Churn | Ranking quality (AUC) | 0.7 | rule: 0.6 |
+| Segments | Stability | 1.00 |  |
+
+## Models
+"""
+
+
+def test_answers_are_limited_to_what_was_named(results):
+    ask = LocalAssistant().answer
+    assert "1 product in Accessories" not in ask("excess stock in components", "finance").text
+    assert "$800" in ask("excess stock in components", "finance").text
+    assert "$0" in ask("excess stock in accessories", "finance").text
+    assert "not only Accessories" in ask("how accurate is the forecast for accessories", "planner").text
+    assert "other periods are not available" in ask("what was the forecast for march 2013", "planner").text
+
+
+def test_model_quality_is_read_from_the_metrics_summary(results):
+    ask = LocalAssistant().answer
+    with pytest.raises(data.MissingResults):
+        ask("how good is the churn model", "mlops")
+    data.REPORTS_DIR.mkdir()
+    (data.REPORTS_DIR / "metrics_summary.md").write_text(SUMMARY)
+    answer = ask("how good is the churn model", "mlops")
+    assert "0.7 (rule: 0.6)" in answer.text and "Stability" not in answer.text and answer.source == "reports/metrics_summary.md"
+
+
+def test_decision_questions_admit_a_missing_database(results):
+    answer = LocalAssistant().answer("What have we approved so far?", "finance")
+    assert not answer.understood and "PostgreSQL" in answer.text and "$" not in answer.text
+
+
 def test_unknown_questions_and_items_are_admitted_not_guessed(results):
     ask = LocalAssistant().answer
     for question in ("Why did the CEO resign?", "", "x" * 5000, "'; DROP TABLE ai.decision; --"):
@@ -350,12 +476,17 @@ def test_unknown_questions_and_items_are_admitted_not_guessed(results):
 
 
 def test_answers_stay_within_the_role(results):
+    for question in ("Which customers are at risk?", "which accounts might we lose"):
+        refused = LocalAssistant().answer(question, "finance")
+        assert not refused.understood and "Account & Growth Manager" in refused.text and "200" not in refused.text
     refused = LocalAssistant().answer("Which customers are at risk?", "finance")
     assert not refused.understood and "Account & Growth Manager" in refused.text and "200" not in refused.text
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_every_example_question_is_answered(results, role):
+def test_every_example_question_is_answered(results, decision_log, role):
+    data.REPORTS_DIR.mkdir()
+    (data.REPORTS_DIR / "metrics_summary.md").write_text(SUMMARY)
     (results / "monitoring" / "validation.json").write_text(json.dumps(
         {"checks": 38, "passed": 37, "errors": 0, "warnings": 1, "failed": []}))
     for question in LocalAssistant().examples(role):

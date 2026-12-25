@@ -95,6 +95,7 @@ def planner_home():
     actions((waiting, "reorder is waiting for a decision.", "reorders are waiting for a decision.", "decisions"),
             (undecided("reorder", slow["productid"]), f"of them needs {LONG_LEAD_TIME} days or more to arrive: decide it first.",
              f"of them need {LONG_LEAD_TIME} days or more to arrive: decide these first.", "decisions"))
+    decision_impact("planner")
 
     section("Reorder first", "Highest priority, then highest order value. The full list is on the Inventory page.")
     table(todo.head(10), {
@@ -141,6 +142,37 @@ def undecided(kind: str, items: pd.Series) -> int:
     return 0 if found is None else int((~items.isin(found[0]["itemid"])).sum())
 
 
+def decision_impact(focus: str) -> None:
+    """What the recorded decisions add up to. Each recommended order is counted once; see dashboard/impact.py."""
+    section("Decision impact", "Recorded decisions against the current recommendations, at standard cost. Nothing has been ordered.")
+    result = data.reorder_impact()
+    if result is None:
+        st.info("**Not available.** Decisions are stored in PostgreSQL, which is not reachable, so no figures are shown.",
+                icon=":material/cloud_off:")
+        return
+    n, v = result.count, result.value
+    exposed = {"label": "High priority, still open", "value": money(result.high_open_value),
+               "note": f"{_orders(result.high_open_count)} not approved or rejected", "state": "warning" if result.high_open_count else "good"}
+    approved = {"label": "Approved spend", "value": money(result.approved_spend), "note": _orders(n["approved"])
+                + (f", {money(v['approved'])} recommended" if abs(result.approved_spend - v["approved"]) >= 1 else "")}
+    deferred = {"label": "Deferred spend", "value": money(v["deferred"]), "note": _orders(n["deferred"])}
+    rejected = {"label": "Rejected", "value": money(v["rejected"]), "note": _orders(n["rejected"])}
+    waiting = {"label": "Without a decision", "value": money(v["open"]), "note": f"{_orders(n['open'])} of {sum(n.values())}"}
+    kpis([exposed, waiting, approved, deferred, rejected] if focus == "planner" else [approved, deferred, rejected, waiting, exposed])
+    if n["confirm"]:
+        st.warning(markdown_text(f"**{_orders(n['confirm'])} ({money(v['confirm'])}) decided on earlier results.** Not counted as "
+                                 "approved, deferred or rejected, because the recommendation may have changed. To confirm, decide "
+                                 "again on the Decisions page."), icon=":material/history:")
+    if result.no_longer_recommended:
+        one = result.no_longer_recommended == 1
+        st.caption(f"{result.no_longer_recommended} more {'decision is' if one else 'decisions are'} about "
+                   f"{'a product' if one else 'products'} no longer recommended for an order, and {'is' if one else 'are'} not counted.")
+
+
+def _orders(n: int) -> str:
+    return f"{n:,} order" + ("" if n == 1 else "s")
+
+
 def finance_home():
     page_header("Procurement & finance", "Cash needed for orders, and cash held in stock")
     df = data.product_details()
@@ -165,6 +197,7 @@ def finance_home():
     actions((waiting, "reorder is waiting for a decision.", "reorders are waiting for a decision.", "decisions"),
             (len(ended), "discontinued product still holds stock value: consider clearance.",
              f"discontinued products still hold {money(ended['excess_value'].sum())}: consider clearance.", "inventory"))
+    decision_impact("finance")
 
     section("Vendor orders by lead time", "The longest wait first. Vendor names are not part of the extracted data.")
     table(bought.sort_values(["lead_time_days", "order_value"], ascending=False), {
@@ -592,16 +625,58 @@ def model_health():
     mlops_home()
 
 
+NOT_RUN, UNREADABLE = "Appears after the next pipeline run", "The result file could not be read"
+VALIDATION_LEVEL = {"ERROR": "▲ Error", "WARN": "◆ Warning"}
+
+
+def validation_result() -> tuple[dict | None, str | None]:
+    """The data validation, or None and the reason why there is none."""
+    try:
+        return data.validation(), None
+    except data.MissingResults:
+        return None, NOT_RUN
+    except data.UnreadableResults:
+        return None, UNREADABLE
+
+
+def validation_details(valid: dict | None, problem: str | None) -> None:
+    """Every data check that did not pass, in the words of the validation itself, and where the result comes from."""
+    section("Data validation", "Checks on the extracted tables. An error stops the pipeline; a warning does not.")
+    if valid is None:
+        if problem == UNREADABLE:
+            st.error(f"**The data validation could not be read.** `{data.VALIDATION_FILE}` is incomplete or has an unknown format, "
+                     "so it is not known whether the data is valid. Run `python -m scripts.validate_data` to write it again.",
+                     icon=":material/error:")
+        else:
+            st.info(f"**No data validation yet.** `{data.VALIDATION_FILE}` is written by `python run_pipeline.py`.",
+                    icon=":material/hourglass_empty:")
+        return
+    ran, finished = valid["run_at"], data.results_time()
+    if valid["errors"]:
+        st.error("**The data validation failed.** The pipeline stops on errors, so the results on the other pages come from an "
+                 "earlier run.", icon=":material/error:")
+    elif not valid["failed"] and not valid["warnings"]:
+        st.success(f"All {valid['checks']} data checks passed.", icon=":material/check_circle:")
+    if len(valid["failed"]) != valid["errors"] + valid["warnings"]:
+        st.warning("The file lists a different number of failed checks than it counts. See the full report.", icon=":material/warning:")
+    if valid["failed"]:
+        failed = pd.DataFrame(valid["failed"]).replace("", "–")
+        table(failed.assign(level=failed["level"].map(VALIDATION_LEVEL).fillna(failed["level"])),
+              {"level": "Level", "table": "Table", "check": "Check that did not pass",
+               "detail": st.column_config.TextColumn("Detail", width="large")}, key="validation_table")
+    when = f"checked {ran.day} {ran:%b %Y, %H:%M}" if ran is not None else "time of the check not recorded"
+    later = ran is not None and finished is not None and ran > finished and not valid["errors"]
+    st.caption(f"Source: {data.VALIDATION_FILE}, {when}. All checks: reports/data_validation.md."
+               + (" This check is newer than the last finished run: a run is in progress or did not finish." if later else ""))
+
+
 def mlops_home():
     page_header("Model and pipeline health", "Is the data valid, are the models still good, and what is running")
     report, m = data.health(), data.metrics("forecasting")
     checks = pd.DataFrame(report["checks"])
     warnings, passed = int((checks["status"] == "warning").sum()), int((checks["status"] == "ok").sum())
     history, versions = data.metrics_history(), data.model_versions()
-    try:
-        valid = data.validation()
-    except data.MissingResults:
-        valid = None
+    valid, problem = validation_result()
     coverage, ran = m["interval_coverage_test"], data.results_time()
 
     kpis([
@@ -609,8 +684,9 @@ def mlops_home():
          "note": f"{ran:%H:%M}, {len(history)} runs recorded" if ran is not None else "No finished run"},
         {"label": "Data validation", "value": f"{valid['passed']} of {valid['checks']}",
          "note": f"Errors: {valid['errors']}, warnings: {valid['warnings']}",
-         "state": "critical" if valid["errors"] else "warning" if valid["warnings"] else "good"} if valid else
-        {"label": "Data validation", "value": "Not available", "note": "Appears after the next pipeline run"},
+         "state": "critical" if valid["errors"] else "warning" if valid["warnings"] or valid["failed"] else "good"} if valid else
+        {"label": "Data validation", "value": "Not available", "note": problem,
+         **({"state": "warning"} if problem == UNREADABLE else {})},
         {"label": "Model checks", "value": f"{passed} of {len(checks)}",
          "note": f"{warnings} need a look" if warnings else "No warnings", "state": "warning" if warnings else "good"},
         {"label": "Forecast error (WAPE)", "value": percent(m["test"]["WAPE"], 1),
@@ -618,10 +694,7 @@ def mlops_home():
         {"label": "Forecast range coverage", "value": percent(coverage),
          "note": "Target 80%", "state": "good" if abs(coverage - .8) <= .1 else "warning"},
     ])
-    if valid and valid["failed"]:
-        section("Data checks that did not pass")
-        table(pd.DataFrame(valid["failed"]), {"level": "Level", "table": "Table", "check": "Check",
-                                               "detail": st.column_config.TextColumn("Detail", width="large")}, key="validation_table")
+    validation_details(valid, problem)
     section("Model checks")
     table(checks.assign(check=checks["check"].map(CHECK_NAMES).fillna(checks["check"]),
                         result=checks["status"].map(CHECK_STATUS).fillna(checks["status"])),
