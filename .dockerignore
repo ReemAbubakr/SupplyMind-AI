@@ -10,6 +10,7 @@
 !models
 !scripts
 !docker
+!ingestion
 
 **/.env
 **/.env.*

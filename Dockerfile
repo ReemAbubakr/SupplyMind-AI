@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY .streamlit .streamlit
 COPY config config
 COPY database database
+COPY ingestion ingestion
 COPY scripts scripts
 COPY models models
 COPY api api

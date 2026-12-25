@@ -10,6 +10,7 @@ venv/
 .venv/
 .env
 config/.env
+.streamlit/secrets.toml
 
 # VS Code
 .vscode/
@@ -39,3 +40,6 @@ Thumbs.db
 experiments/results/predictions/
 experiments/results/foundation_cache/
 experiments/results/stage4_log.txt
+
+# Screen recordings made with docs/demo/record_demo.py
+docs/demo/recording/

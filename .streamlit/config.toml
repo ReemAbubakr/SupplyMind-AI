@@ -20,3 +20,7 @@ borderColor = "#2d424f"
 
 [browser]
 gatherUsageStats = false
+
+[server]
+# This computer only: the dashboard has no sign-in and can write to the decision log. The container sets its own address.
+address = "localhost"
