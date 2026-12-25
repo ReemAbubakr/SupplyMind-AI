@@ -151,9 +151,18 @@ uvicorn api.main:app                       # optional: http://127.0.0.1:8000/doc
 
 ### Shortcuts
 
-`make` lists them, for example `make up`, `make test`, `make pipeline` and `make smoke-test`. They run the commands above, and
-none of them downloads data except `load-data` and `smoke-test-full`. Windows needs
-GNU Make first (`winget install ezwinports.make`), or use the commands directly.
+The `Makefile` has short names for the commands above. `make` alone lists them.
+
+| Local Python | Docker |
+|---|---|
+| `make pipeline` | `make build` |
+| `make dashboard` | `make load-data` (once, downloads the data) |
+| `make api` | `make docker-pipeline` |
+| `make test` | `make up`, `make down` (keeps all data) |
+| `make smoke-test` | `make docker-smoke-test` |
+
+`make up` starts the containers only: it loads no data and runs no pipeline. Windows needs GNU Make first
+(`winget install ezwinports.make`, then open a new terminal), or use the commands directly.
 
 | Check | What it does |
 |---|---|

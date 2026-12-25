@@ -37,7 +37,7 @@ yet.
 | Open a SQL prompt | `docker compose exec db psql -U postgres -d Adventureworks` |
 | Use other ports | set `DASHBOARD_PORT` and `API_PORT` in `.env` |
 
-**To check the setup without touching your data,** run `python -m scripts.smoke_test --disposable` (or `make smoke-test-full`).
+**To check the setup without touching your data,** run `python -m scripts.smoke_test --disposable` (or `make docker-smoke-test`).
 It creates a second stack with its own database and ports, tests it from the download to a recorded decision, and deletes it.
 
 ## AdventureWorks and its license

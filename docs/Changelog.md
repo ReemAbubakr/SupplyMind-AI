@@ -6,7 +6,8 @@
 - **Data contract** (`docs/Data_Contract.md`): the six input tables with types, keys, units and checks. A delivery that breaks it
   does not replace the previous one.
 - **Connectors** (`ingestion/`): AdventureWorks, and CSV exports with an optional column mapping (`DATA_SOURCE=csv`).
-- **Smoke test** for a running stack, and one that builds and deletes its own. **Makefile** with shortcuts.
+- **Smoke test** for a running stack, and one that builds and deletes its own. **Makefile** with shortcuts for both and for
+  the usual commands; a test checks that every shortcut named in the docs exists.
 - **Demo walkthrough** with a script that records it, [design notes](System_Design_Notes.md), and a
   [design for sign-in](Access_Control.md).
 
