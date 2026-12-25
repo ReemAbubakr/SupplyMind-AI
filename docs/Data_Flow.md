@@ -4,7 +4,7 @@ Run everything with `python run_pipeline.py` (`--list` shows the stages).
 
 | # | Stage | Command | Reads | Writes |
 |---|---|---|---|---|
-| 1 | `etl` | `python -m scripts.run_etl` | PostgreSQL | `raw/{products,inventory,customers,sales,territories,lead_times}.csv` |
+| 1 | `etl` | `python -m scripts.run_etl` | the source set in `DATA_SOURCE` | `raw/{products,inventory,customers,sales,territories,lead_times}.csv` |
 | 2 | `process` | `python -m scripts.process_data` | `raw/` | `processed/` |
 | 3 | `validate` | `python -m scripts.validate_data` | `processed/` | `reports/data_validation.md`, `outputs/monitoring/validation.json` (stops on errors) |
 | 4 | `profile` | `python -m scripts.profile_data` | `processed/` | `reports/data_profile.md` |

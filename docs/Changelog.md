@@ -1,5 +1,20 @@
 # Changelog
 
+## December 2026: Data contract, design notes, smoke test
+
+### Added
+- **Data contract** (`docs/Data_Contract.md`): the six input tables with types, keys, units and checks. A delivery that breaks it
+  does not replace the previous one.
+- **Connectors** (`ingestion/`): AdventureWorks, and CSV exports with an optional column mapping (`DATA_SOURCE=csv`).
+- **Smoke test** for a running stack, and one that builds and deletes its own. **Makefile** with shortcuts.
+- **Demo walkthrough** with a script that records it, [design notes](System_Design_Notes.md), and a
+  [design for sign-in](Access_Control.md).
+
+### Changed
+- The AdventureWorks SQL moved from `database/sql/extract_*.sql` to `ingestion/adventureworks/sql/`. Results are unchanged.
+- The dashboard now answers on this computer only. To allow others, set `--server.address`, and read the access notes first.
+- The rule for reseller orders dated the 1st applies to AdventureWorks only, unless set for another source.
+
 ## December 2026: Decision impact, clearer questions, Docker
 
 ### Added

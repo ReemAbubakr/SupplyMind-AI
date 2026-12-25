@@ -5,8 +5,8 @@
                     (AdventureWorks)
                            │
                            ▼
-              SQL Extraction Layer (database/sql/extract_*.sql)
-                  scripts/run_etl.py  ·  scripts/etl.py
+              Ingestion Layer: connector + data contract
+                  ingestion/  ·  scripts/run_etl.py
                            │
                            ▼
                 Raw Data  (database/data/raw/*.csv)
@@ -57,7 +57,7 @@
 | Layer | Code | Output |
 |---|---|---|
 | Configuration | `config/config.py` (+ `.env`) | DB credentials, paths, every model parameter |
-| Extraction | `scripts/run_etl.py`, `scripts/etl.py`, `database/sql/` | `database/data/raw/` |
+| Ingestion | `ingestion/` (contract, connectors), `scripts/run_etl.py` | `database/data/raw/`: six canonical tables ([Data_Contract.md](Data_Contract.md)) |
 | Processing | `scripts/process_data.py`, `validate_data.py`, `profile_data.py` | `database/data/processed/`, `reports/data_*.md` |
 | Features | `scripts/feature_engineering/` | `database/data/features/` |
 | Demand panel & features | `scripts/forecasting/demand_panel.py`, `demand_features.py` | shared by the pipeline and `experiments/` |
@@ -76,6 +76,8 @@
 | Orchestration | `run_pipeline.py` | runs every stage in order |
 
 ## Design decisions
+
+Explained with their costs in [System_Design_Notes.md](System_Design_Notes.md).
 
 - **Files between stages.** Every stage reads the previous stage's CSVs, so any
   stage can be re-run or debugged on its own, and the dashboard works without a

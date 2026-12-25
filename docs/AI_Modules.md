@@ -55,7 +55,7 @@ confidence score), `test_predictions.csv`, `segment_errors.csv`, `model_comparis
 |---|---|
 | Demand D | ML forecast (fallback: 12-month average) |
 | Demand uncertainty σ | calibrated so that z · σ is the buffer that covered 95% of past forecast errors (fallback: 12-month std) |
-| Lead time L | **observed:** median work-order duration (manufactured) or median vendor lead time (purchased), from `database/sql/extract_lead_times.sql`; fallback DaysToManufacture + 14 days |
+| Lead time L | **observed:** median work-order duration (manufactured) or median vendor lead time (purchased), from `ingestion/adventureworks/sql/lead_times.sql`; fallback DaysToManufacture + 14 days |
 | Lead-time uncertainty σ_L | work-order p90 − p50 spread / 1.28 (purchased: 0, not recorded) |
 | Safety stock | z · √(L · σ² + D² · σ_L²), z = 1.65 (~95% service level) |
 | Reorder point | D · L + safety stock |

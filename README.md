@@ -1,23 +1,23 @@
 # SupplyMind-AI
 
-Supply chain decisions from sales history: what to reorder, what to hold back, which customers may leave, and how far
-each prediction can be trusted. PostgreSQL to machine learning to a role-based dashboard and an API, on Microsoft's
-AdventureWorks sample database.
+**Which products to reorder, how much, and how far to trust the answer.** SupplyMind-AI turns sales history into a demand
+forecast, turns the forecast's *measured* error into safety stock, and lets people approve, defer or reject each order with
+a full record.
+
+| Forecast error | Service level | "Also bought" in the top 5 |
+|:-:|:-:|:-:|
+| **17.5%** | **95.7%** | **42.8%** |
+| repeating last month: 25.6% | in a backtest, target 95.1% | showing bestsellers: 25.8% |
+
+*A portfolio project on Microsoft's fictitious AdventureWorks data. No real business uses it, it has no sign-in, and its stock
+levels are one illustrative snapshot. [Limitations](#limitations)*
 
 ![Dashboard overview](docs/images/overview.png)
 
-*An earlier version of the overview. Roles, decision impact and validation details were added since;
-[how to update the pictures](docs/images/README.md).*
+*An earlier version of the overview ([how to update the pictures](docs/images/README.md)).*
 
-## In short
-
-| | |
-|---|---|
-| **Problem** | A planner has to decide every month which of 186 products to order, how much, and how much buffer to keep |
-| **Approach** | Forecast demand, turn the *measured* forecast error into safety stock, rank the orders, let people decide and keep a record |
-| **Result** | Forecast error 17.5% against 25.6% for repeating last month; 95.7% service level in a backtest (target 95.1%) |
-| **Built with** | Python, PostgreSQL, LightGBM, scikit-learn, FastAPI, Streamlit, Docker Compose, pytest |
-| **Status** | A portfolio project on historical sample data. Not used by a real business and not production-ready ([limitations](#limitations)) |
+**Start here:** [3-minute walkthrough](docs/demo/README.md) · [design decisions explained](docs/System_Design_Notes.md) ·
+[run it with Docker](#setup) · [use other data](docs/Data_Contract.md) · [what did not work](docs/Experiment_Report.md)
 
 ## Measured results
 
@@ -71,20 +71,36 @@ rephrase 27% and got 4% wrong.
 
 ```mermaid
 flowchart LR
-    AW[(PostgreSQL<br/>AdventureWorks)] -->|SQL extracts| CSV[Raw and cleaned CSV]
-    CSV --> V{38 data checks}
-    V -->|errors stop the run| X[Report]
-    V --> F[Features]
-    F --> D[Demand forecast<br/>and error range]
-    D --> I[Safety stock<br/>and orders]
-    F --> C[Segments<br/>and churn]
-    F --> R[Recommendations]
-    I & C & R --> M[Model checks<br/>metrics summary]
-    M --> O[Result files<br/>model registry]
-    O --> UI[Streamlit dashboard]
-    O --> API[FastAPI, read-only]
-    O --> AI[(ai schema)]
-    UI <-->|decisions| L[(ai.decision log)]
+    subgraph SRC[Data source]
+        AW[(PostgreSQL<br/>AdventureWorks)]
+        CSV[CSV exports]
+    end
+    subgraph BATCH[Offline batch: run_pipeline.py]
+        E[Connector] --> K{Contract and<br/>38 checks}
+        K --> F[Features] --> T[Train models]
+        T --> V[Evaluate against<br/>simple rules]
+        T --> I[Safety stock<br/>and orders]
+    end
+    subgraph FILES[Generated files]
+        O[Results<br/>and metrics]
+        M[Model versions]
+    end
+    subgraph SERVE[Serving, no training]
+        API[FastAPI<br/>read-only]
+        UI[Streamlit<br/>four role views]
+    end
+    subgraph AI[PostgreSQL, schema ai]
+        R[(Copy of<br/>the results)]
+        L[(Decision log)]
+    end
+    AW --> E
+    CSV --> E
+    V & I --> O
+    T --> M
+    O & M --> API
+    O --> UI
+    O --> R
+    UI <-->|record, undo, read| L
 ```
 
 Choices worth a question in a review:
@@ -95,7 +111,10 @@ Choices worth a question in a review:
   not adopted.
 - **Safety stock comes from past errors**, not from a textbook normal distribution, which missed the target in the backtest.
 
-More: [architecture](docs/System_Architecture.md) · [data flow](docs/Data_Flow.md) · [models](docs/AI_Modules.md) ·
+- **The data source is replaceable.** Everything specific to AdventureWorks is in one connector. The pipeline reads six
+  [documented tables](docs/Data_Contract.md), and CSV exports of another system can deliver them.
+
+More: [design notes](docs/System_Design_Notes.md) · [architecture](docs/System_Architecture.md) · [data flow](docs/Data_Flow.md) · [models](docs/AI_Modules.md) ·
 [audit of the first version](docs/Model_Audit.md) · [data dictionary](docs/Data_Dictionary.md) ·
 [database diagram](database/erd/business_erd.png) · [results schema](database/erd/ai_erd.png)
 
@@ -129,6 +148,17 @@ python run_pipeline.py                     # about a minute
 streamlit run dashboard/app.py
 uvicorn api.main:app                       # optional: http://127.0.0.1:8000/docs
 ```
+
+### Shortcuts
+
+`make` lists them, for example `make up`, `make test`, `make pipeline` and `make smoke-test`. They run the commands above, and
+none of them downloads data except `load-data` and `smoke-test-full`. Windows needs
+GNU Make first (`winget install ezwinports.make`), or use the commands directly.
+
+| Check | What it does |
+|---|---|
+| `python -m scripts.smoke_test` | Asks a running dashboard and API whether they answer correctly. Reads only |
+| `python -m scripts.smoke_test --disposable` | Builds a separate Docker stack with its own database, loads the data, runs the pipeline, records and undoes a decision, and deletes it all |
 
 ### Pipeline options
 
@@ -173,8 +203,11 @@ Four tests of the decision log need a scratch PostgreSQL database and are skippe
 - **Churn scores rank, they are not probabilities.** 5,564 customers were scored around 74%, and 44% of them left. Use the
   score to decide whom to call first, not to estimate revenue at risk.
 - **One month ahead only**, per product, for products that are currently sold. Manufacturing components are not planned.
-- **No sign-in.** Roles change the display, not the access, and names in the decision log are typed, not verified. Run it on
-  your own computer or a trusted network only.
+- **No sign-in.** Roles change the display, not the access, and names in the decision log are typed, not verified. It answers on
+  your own computer only; keep it that way. [What sign-in would need](docs/Access_Control.md).
+- **Other data is possible, not proven.** The CSV route was tested with exported AdventureWorks data, not with a real company's.
+  There is no ready connector for an ERP system.
+- **Speed was not measured**, neither response times nor many users at once.
 - **Validation has one known warning:** some products never sold. It is shown with its details in the MLOps view.
 
 ## Project structure
@@ -182,13 +215,15 @@ Four tests of the decision log need a scratch PostgreSQL database and are skippe
 ```text
 run_pipeline.py        runs every stage in order
 config/                settings, model parameters, roles
-database/              SQL extracts, result schema, decision log
-scripts/               extraction, cleaning, validation, features, metrics summary
+ingestion/             data contract, AdventureWorks connector, CSV connector
+database/              result schema, decision log
+scripts/               cleaning, validation, features, metrics summary, smoke test
 models/                forecasting, inventory, segmentation and churn, recommendation, monitoring
 api/                   FastAPI service
 dashboard/             pages, roles, decision impact, question matching
 experiments/           research behind each model choice, with a run registry
 docker/, compose.yaml  containers and the AdventureWorks loader
+Makefile               shortcuts
 reports/, docs/        generated reports, documentation
 tests/                 data, leakage, models, API, decisions, every page and role
 ```

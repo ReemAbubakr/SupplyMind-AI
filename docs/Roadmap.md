@@ -8,7 +8,7 @@
 - Data Dictionary
 
 ## Phase 3 — ETL pipeline ✅
-- SQL extraction (`database/sql/extract_*.sql`), CSV generation (`scripts/run_etl.py`)
+- SQL extraction (now `ingestion/adventureworks/sql/`), CSV generation (`scripts/run_etl.py`)
 
 ## Phase 4 — Data cleaning, validation, profiling ✅
 - Table-specific cleaning rules, 38 automated checks (PK, FK, ranges), profile report
@@ -46,8 +46,14 @@
 - Questions matched to topics by their wording, with a request to rephrase when unclear
 - Docker Compose with a loader that downloads AdventureWorks from its publishers
 
+## Phase 13 — Data contract and design notes ✅
+- Canonical input tables with checks, AdventureWorks and CSV connectors
+- Smoke test on a disposable stack, Makefile, demo walkthrough with a recorder
+- Design notes, and a design for sign-in ([Access_Control.md](Access_Control.md))
+
 ## Next ideas ⬜
-- Sign-in with real per-role permissions and approval limits (roles only change the display)
+- Sign-in with real per-role permissions, once an identity provider is chosen ([design](Access_Control.md))
+- A demand model that also works for businesses with online orders only
 - Run the containers on the official images in CI
 - Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand
