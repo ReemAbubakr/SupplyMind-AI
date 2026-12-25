@@ -1,0 +1,96 @@
+# PostgreSQL, the pipeline, the dashboard and the API. Setup steps: docs/Docker.md
+#
+#   docker compose run --rm load-data     once: download AdventureWorks and load it
+#   docker compose run --rm pipeline      train the models and write the results; repeat to refresh
+#   docker compose up -d --wait           start the dashboard and the API
+#
+# Ports are open on this computer only, because the dashboard and the API have no sign-in.
+
+name: supplymind
+
+x-database-login: &database-login
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: Adventureworks
+  DB_USER: postgres
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (copy .env.example)}
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (copy .env.example)}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # over TCP: during its first start PostgreSQL answers on the local socket before it is ready
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  load-data:
+    profiles: [setup]
+    build:
+      context: .
+      dockerfile: docker/adventureworks/Dockerfile
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (copy .env.example)}
+    depends_on:
+      db: {condition: service_healthy}
+
+  pipeline:
+    profiles: [setup]
+    build: .
+    image: supplymind-app
+    command: ["python", "run_pipeline.py"]
+    environment: *database-login
+    volumes:
+      - data:/app/database/data
+      - artifacts:/app/artifacts
+      - reports:/app/reports
+    depends_on:
+      db: {condition: service_healthy}
+
+  dashboard:
+    build: .
+    image: supplymind-app
+    environment: *database-login        # reads and writes the decision log; everything else comes from the volumes
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-8501}:8501"]
+    volumes: &results
+      - data:/app/database/data:ro
+      - artifacts:/app/artifacts:ro
+      - reports:/app/reports:ro
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
+  api:
+    build: .
+    image: supplymind-app
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    volumes: *results                   # no database login: the API only serves result files
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  data:
+  artifacts:
+  reports:

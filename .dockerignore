@@ -1,0 +1,19 @@
+# Only what the application needs. Everything else stays out of the build, above all credentials and data.
+*
+!requirements.txt
+!run_pipeline.py
+!.streamlit
+!api
+!config
+!dashboard
+!database
+!models
+!scripts
+!docker
+
+**/.env
+**/.env.*
+**/secrets.toml
+**/__pycache__
+database/data
+database/erd
