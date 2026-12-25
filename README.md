@@ -68,7 +68,8 @@ python -m scripts.test_connection
 
 ```bash
 python run_pipeline.py                  # ETL → cleaning → validation → features → 4 models → health checks → ai schema
-python run_pipeline.py --skip-etl       # reuse existing raw CSVs (no database needed)
+python run_pipeline.py --skip-etl       # reuse existing raw CSVs, still write results to the database
+python run_pipeline.py --skip-etl --skip-db-load   # no database needed (raw CSVs must exist)
 python run_pipeline.py --skip-db-load   # don't write results back to PostgreSQL
 python run_pipeline.py --from forecasting
 python run_pipeline.py --list
@@ -81,7 +82,9 @@ About a minute end to end.
 **When the database changes** (new orders, price or stock updates, new products or customers),
 every model is retrained from scratch on the next run, so new IDs and categories need no code
 change. With `--watch`, a run starts by itself when the extracted data changes; if it fails
-(database down, validation errors) the previous results stay in place and it retries. An open
+(database down, validation errors) it retries on the next check, and the dashboard keeps showing the
+last published results. If only the final write to PostgreSQL fails, the new results are still
+published to the dashboard and API, and the write is retried. An open
 dashboard reloads within 30 seconds of a finished run. A month that is still in progress is
 never treated as complete. Renamed or removed columns make the extract fail loudly instead of
 producing wrong numbers; adjust the matching `database/sql/extract_*.sql`.
@@ -91,6 +94,9 @@ producing wrong numbers; adjust the matching `database/sql/extract_*.sql`.
 ```bash
 streamlit run dashboard/app.py
 ```
+
+It reads the pipeline's files, so no database is needed. Before the first pipeline run, each page says
+which file is missing and how to create it.
 
 ### 5. Serve the models (API)
 
@@ -140,7 +146,7 @@ python -m experiments.run_stage1      # ... run_stage3, 3b, 3c, 4, 5 (see experi
 - Experiment lab with a run registry (`experiments/`): baselines, LightGBM, Optuna, Chronos, TimesFM
 - Results written back to PostgreSQL in an `ai` schema; Streamlit dashboard that refreshes after each run
 - `--watch` mode, model monitoring with 5 health checks and metric history
-- 58 tests (data, leakage, models, registry, API) + GitHub Actions CI
+- 102 tests (data, leakage, models, registry, API, pipeline runner, every dashboard page) + GitHub Actions CI
 
 ---
 
@@ -184,7 +190,8 @@ SupplyMind-AI
 │   └── utils.py                 reports, outputs, versioned model registry
 ├── api/                         FastAPI inference service
 ├── experiments/                 research lab: stages 1-5, run registry, results
-├── dashboard/                   Streamlit app
+├── dashboard/                   Streamlit app: app.py (shell), views.py (pages), profiles.py (role views),
+│                                data.py, components.py, theme.py
 ├── reports/                     generated markdown reports
 ├── tests/                       pytest suite
 └── docs/                        database analysis, audit, experiments, modules, architecture
@@ -243,7 +250,26 @@ More detail: [System Architecture](docs/System_Architecture.md) · [Data Flow](d
 |---|---|
 | ![Forecast](docs/images/demand_forecast.png) | ![Inventory](docs/images/inventory.png) |
 
-Pages: Overview · Demand Forecast · Inventory · Customers · Recommendations.
+![Buyer view](docs/images/buyer_view.png)
+
+| Page | Answers |
+|---|---|
+| Overview | What needs attention now: critical alerts, first orders, demand trend, stock position, revenue |
+| Demand forecast | Next month per product with its range, biggest changes, accuracy against simple methods |
+| Inventory | What to order or hold back and why; filter by status, priority and category; CSV download |
+| Customers | Segments, suggested actions, at-risk customers and how far to trust the risk score |
+| Product lookup | One product from every angle: stock, storage place, lead time, margin, demand |
+| Recommendations | "Also bought" per product, suggestions per customer, measured hit rates |
+| Model health | Automatic checks, forecast error per run, model versions in use |
+
+**Role views.** "View as" in the sidebar adapts the dashboard to a role: its own home page with key
+figures and next actions, the relevant pages first in the menu, and the matching facts first in Product
+lookup. Roles: Operations lead, Buyer, Warehouse, Finance, Sales. Add `?view=buyer` (or `warehouse`,
+`finance`, `sales`) to the address to open one directly. This is a display preference, not access control:
+the dashboard has no sign-in, and every page stays reachable.
+
+Stock quantities are a fixed snapshot in AdventureWorks (sales do not reduce them), so inventory values
+are illustrative. The 80% forecast ranges are conservative: they covered 94% of actual demand in the test.
 
 ---
 

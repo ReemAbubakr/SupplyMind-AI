@@ -4,14 +4,14 @@ Run everything with `python run_pipeline.py` (`--list` shows the stages).
 
 | # | Stage | Command | Reads | Writes |
 |---|---|---|---|---|
-| 1 | `etl` | `python -m scripts.run_etl` | PostgreSQL | `raw/{products,inventory,customers,sales,territories}.csv` |
+| 1 | `etl` | `python -m scripts.run_etl` | PostgreSQL | `raw/{products,inventory,customers,sales,territories,lead_times}.csv` |
 | 2 | `process` | `python -m scripts.process_data` | `raw/` | `processed/` |
 | 3 | `validate` | `python -m scripts.validate_data` | `processed/` | `reports/data_validation.md` (stops on errors) |
 | 4 | `profile` | `python -m scripts.profile_data` | `processed/` | `reports/data_profile.md` |
 | 5 | `features` | `python -m scripts.feature_engineering.build_all_features` | `processed/` | `features/` (see below) |
 | 6 | `forecast_dataset` | `python -m scripts.forecasting.build_forecasting_dataset` | `features/demand/monthly_product_demand.csv` | `features/demand/forecasting_dataset.csv`, `forecast_inference.csv` |
 | 7 | `baselines` | `python -m scripts.forecasting.evaluate_baselines` | forecasting dataset | `outputs/forecasting/baseline_results.csv` |
-| 8 | `forecasting` | `python -m models.forecasting` | forecasting dataset | `outputs/forecasting/`, `reports/forecasting_results.md` |
+| 8 | `forecasting` | `python -m models.forecasting` | `processed/` sales and products (demand panel) | `outputs/forecasting/`, `reports/forecasting_results.md` |
 | 9 | `inventory` | `python -m models.inventory` | `features/inventory/inventory_dataset.csv` + demand forecast | `outputs/inventory/`, `reports/inventory_results.md` |
 | 10 | `segmentation` | `python -m models.segmentation` | `features/customers/` | `outputs/segmentation/`, `reports/segmentation_results.md` |
 | 11 | `recommendation` | `python -m models.recommendation` | `features/products/order_baskets.csv` | `outputs/recommendation/`, `reports/recommendation_results.md` |

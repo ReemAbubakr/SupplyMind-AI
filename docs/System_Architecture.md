@@ -69,7 +69,7 @@
 | Research | `experiments/` | `experiments/results/` (stage tables, run registry, predictions) |
 | Monitoring | `models/monitoring.py` | `outputs/monitoring/` (metric history per run, health checks shown on the dashboard) |
 | Persistence | `scripts/load_ai_results.py`, `database/sql/ai_schema.sql` | `ai.*` tables (design: `database/erd/ai_erd.dml`) |
-| Presentation | `dashboard/app.py` | Streamlit web app |
+| Presentation | `dashboard/` | Streamlit web app: `app.py` navigation, `views.py` pages, `profiles.py` role views, `data.py` file access and derived figures, `components.py` shared UI, `theme.py` + `style.css` look |
 | Orchestration | `run_pipeline.py` | runs every stage in order |
 
 ## Design decisions

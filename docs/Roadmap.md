@@ -33,7 +33,7 @@
 - Streamlit dashboard (`dashboard/app.py`), results written back to the `ai` schema
 
 ## Engineering ✅
-- One-command pipeline (`run_pipeline.py`, `--watch` for live data), model monitoring, 35 pytest tests, GitHub Actions CI
+- One-command pipeline (`run_pipeline.py`, `--watch` for live data), model monitoring, pytest suite, GitHub Actions CI
 
 ---
 
@@ -42,6 +42,7 @@
 - Forecasting v2, observed lead times, churn and segmentation checks, model registry, FastAPI service
 
 ## Next ideas ⬜
+- Sign-in with real per-role permissions and approval limits (role views only change the display)
 - Docker Compose (PostgreSQL + pipeline + dashboard)
 - Send health-check warnings by email / Teams instead of only showing them on the dashboard
 - Use bill-of-materials (`production.billofmaterials`) to plan component demand

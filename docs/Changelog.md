@@ -1,5 +1,32 @@
 # Changelog
 
+## December 2026: Dashboard redesign and reliability
+
+### Dashboard
+- New layout and visual system; pages start with the decision and show the evidence below. Each page has
+  its own address, filters and tables use plain labels, and long tables can be downloaded as CSV.
+- **Role views** (Operations lead, Buyer, Warehouse, Finance, Sales): own home page, next actions and menu
+  order. A display preference, not access control.
+- New **Product lookup** page: stock, storage place, lead time, margin and demand of one product.
+- New **Model health** page (checks, forecast error per run, model versions).
+- Missing or unreadable results show what to do instead of a traceback.
+
+### Fixed
+- Charts were cut off at the right and bottom edge, hiding the latest month and some axis labels.
+- The overview counted 57 critical alerts: it left out critical *Reorder* alerts. It now shows all 61.
+- The action list sorted priority alphabetically (High, Low, Medium).
+- May 2014 revenue was drawn as a complete month although the forecast treats it as incomplete.
+- Improvements in forecast error were shown on a red background.
+- The number called "confidence" measures how steady past sales are; it is now labelled demand stability.
+- Pipeline: when only the final database write failed, finished results were never announced to the
+  dashboard and API. They are now, and `--watch` still retries the write.
+- Pipeline: missing inputs and an unavailable database give a short explanation; connections time out
+  after 10 seconds (`DB_CONNECT_TIMEOUT`).
+- Model registry: a version folder left by an interrupted run made every later save fail.
+- API: an unreadable result or model file returns 503 instead of 500.
+- `scripts.test_connection` returns exit code 1 on failure.
+- `ai.aimodel` stores the registry version of each model (`v5`) and the recommender's real training date.
+
 ## December 2026: Audit, demand forecasting v2, API
 
 Approach: audit the database and every model before changing anything; fix the data representation
