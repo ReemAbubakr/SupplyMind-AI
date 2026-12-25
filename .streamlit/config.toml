@@ -1,22 +1,22 @@
 [theme]
 base = "light"
-primaryColor = "#257de0"
-backgroundColor = "#f4f6fa"
-secondaryBackgroundColor = "#eef1f6"
-textColor = "#111827"
-linkColor = "#1757ac"
-borderColor = "#e2e7ef"
+primaryColor = "#00607f"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#eef2f5"
+textColor = "#17242e"
+linkColor = "#00607f"
+borderColor = "#d5dce2"
 showWidgetBorder = true
-baseRadius = "10px"
+baseRadius = "6px"
 font = "sans-serif"
 headingFont = "sans-serif"
 showSidebarBorder = false
 
 [theme.sidebar]
-backgroundColor = "#0e1a2b"
-secondaryBackgroundColor = "#172740"
-textColor = "#dbe4f0"
-borderColor = "#22344f"
+backgroundColor = "#14232e"
+secondaryBackgroundColor = "#21343f"
+textColor = "#dde5ea"
+borderColor = "#2d424f"
 
 [browser]
 gatherUsageStats = false

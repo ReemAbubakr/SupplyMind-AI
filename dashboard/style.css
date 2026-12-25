@@ -1,788 +1,89 @@
-/* =========================================================================
-   SupplyMind-AI — dashboard stylesheet
-   Layered on top of .streamlit/config.toml. Targets Streamlit's stable
-   data-testid / role hooks plus our own .sm-* classes from app.py.
-   ========================================================================= */
-
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap");
+/* SupplyMind-AI dashboard styles, on top of .streamlit/config.toml.
+   Targets Streamlit's data-testid hooks and the .sm-* classes from components.py. */
 
 :root {
-    /* Type */
-    --sm-font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-
-    /* Surfaces */
-    --sm-bg: #f4f6fa;
     --sm-surface: #ffffff;
-    --sm-surface-2: #f8fafc;
-    --sm-border: #e2e7ef;
-    --sm-border-strong: #cfd7e3;
-
-    /* Ink */
-    --sm-ink: #111827;
-    --sm-ink-2: #4b5565;
-    --sm-ink-3: #8691a2;
-
-    /* Brand */
-    --sm-accent: #257de0;
-    --sm-accent-2: #1757ac;
-    --sm-accent-soft: #e9f2fd;
-    --sm-accent-ring: rgba(37, 125, 224, 0.18);
-    --sm-grad: linear-gradient(135deg, #3b95f5 0%, #1757ac 100%);
-
-    /* Sidebar (dark) */
-    --sm-nav-bg: #0e1a2b;
-    --sm-nav-ink: #9fb0c8;
-    --sm-nav-ink-strong: #ffffff;
-    --sm-nav-hover: rgba(255, 255, 255, 0.06);
-    --sm-nav-active: rgba(59, 149, 245, 0.16);
-    --sm-nav-line: #22344f;
-
-    /* Shape & depth */
-    --sm-radius: 16px;
-    --sm-radius-md: 12px;
-    --sm-radius-sm: 9px;
-    --sm-shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.05);
-    --sm-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 2px 6px -1px rgba(17, 24, 39, 0.06);
-    --sm-shadow-lg: 0 2px 4px rgba(17, 24, 39, 0.04), 0 16px 32px -12px rgba(17, 24, 39, 0.16);
-
-    /* Motion */
-    --sm-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-    --sm-fast: 0.15s;
-    --sm-med: 0.25s;
-}
-
-/* =========================================================================
-   Base
-   ========================================================================= */
-.stApp,
-.stApp p, .stApp span, .stApp div, .stApp label, .stApp li,
-.stApp input, .stApp textarea, .stApp button, .stApp td, .stApp th,
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {
-    font-family: var(--sm-font);
-}
-
-/* Keep icon fonts intact */
-.stApp [data-testid="stIconMaterial"],
-.stApp [class*="material-symbols"],
-.stApp [data-testid="stExpanderToggleIcon"] {
-    font-family: "Material Symbols Rounded" !important;
-}
-
-.stApp {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
-    font-feature-settings: "cv11", "ss01";
-    background:
-        radial-gradient(1100px 420px at 92% -160px, rgba(37, 125, 224, 0.11), transparent 70%),
-        radial-gradient(800px 320px at 18% -180px, rgba(0, 184, 148, 0.08), transparent 70%),
-        var(--sm-bg);
-    background-attachment: fixed;
-}
-
-::selection {
-    background: rgba(37, 125, 224, 0.2);
-    color: var(--sm-ink);
-}
-
-.block-container {
-    max-width: 1480px;
-    padding: 1.75rem 2.5rem 4rem;
-}
-
-/* Streamlit chrome */
-header[data-testid="stHeader"] {
-    background: transparent;
-    backdrop-filter: none;
-}
-
-[data-testid="stAppDeployButton"],
-[data-testid="stDecoration"],
-footer {
-    display: none !important;
-}
-
-/* Page entrance */
-[data-testid="stMain"] .block-container > div,
-.main .block-container > div {
-    animation: sm-rise 0.4s var(--sm-ease) both;
-}
-
-@keyframes sm-rise {
-    from { opacity: 0; transform: translateY(8px); }
-    to   { opacity: 1; transform: none; }
-}
-
-/* =========================================================================
-   Page header banner (.sm-hero from page_header())
-   ========================================================================= */
-.sm-hero {
-    position: relative;
-    overflow: hidden;
-    margin: 0 0 1.5rem;
-    padding: 1.6rem 1.9rem 1.5rem;
-    background: linear-gradient(120deg, #ffffff 0%, #ffffff 45%, #eef5fe 100%);
-    border: 1px solid var(--sm-border);
-    border-radius: var(--sm-radius);
-    box-shadow: var(--sm-shadow);
-}
-
-/* Dotted texture fading in from the right */
-.sm-hero::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background-image: radial-gradient(circle at 1px 1px, rgba(37, 125, 224, 0.22) 1px, transparent 0);
-    background-size: 18px 18px;
-    -webkit-mask-image: linear-gradient(90deg, transparent 45%, #000 100%);
-    mask-image: linear-gradient(90deg, transparent 45%, #000 100%);
-    pointer-events: none;
-}
-
-/* Brand gradient edge */
-.sm-hero::after {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 4px;
-    background: var(--sm-grad);
-}
-
-.sm-hero > * { position: relative; }
-
-.sm-eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.22rem 0.65rem;
-    margin-bottom: 0.7rem;
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--sm-accent-2);
-    background: var(--sm-accent-soft);
-    border: 1px solid rgba(37, 125, 224, 0.2);
-    border-radius: 999px;
-}
-
-.sm-eyebrow::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--sm-accent);
-    box-shadow: 0 0 0 3px rgba(37, 125, 224, 0.18);
-}
-
-.sm-title {
-    font-size: clamp(1.65rem, 2.3vw, 2.2rem);
-    font-weight: 800;
-    line-height: 1.12;
-    letter-spacing: -0.03em;
-    color: var(--sm-ink);
-}
-
-.sm-subtitle {
-    max-width: 62ch;
-    margin: 0.45rem 0 0 !important;
-    font-size: 1rem;
-    line-height: 1.5;
-    color: var(--sm-ink-2);
-}
-
-/* =========================================================================
-   Typography
-   ========================================================================= */
-.stApp h1, .stApp h2, .stApp h3 {
-    color: var(--sm-ink);
-    letter-spacing: -0.02em;
-}
-
-/* Section headings (st.subheader) */
-[data-testid="stMain"] h3,
-.main h3 {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    font-size: 1.12rem !important;
-    font-weight: 700 !important;
-    margin: 2rem 0 0.25rem !important;
-    padding: 0 !important;
-}
-
-[data-testid="stMain"] h3::before,
-.main h3::before {
-    content: "";
-    flex: none;
-    width: 4px;
-    height: 1.1em;
-    border-radius: 4px;
-    background: var(--sm-grad);
-}
-
-[data-testid="stHeaderActionElements"],
-.stApp h1 a[href^="#"], .stApp h2 a[href^="#"], .stApp h3 a[href^="#"] {
-    display: none !important;
-}
-
-[data-testid="stCaptionContainer"],
-[data-testid="stCaptionContainer"] p {
-    color: var(--sm-ink-3);
-    font-size: 0.82rem;
-}
-
-code {
-    font-size: 0.85em;
-    padding: 0.1em 0.35em;
-    border-radius: 6px;
-    background: var(--sm-surface-2);
-    border: 1px solid var(--sm-border);
-}
-
-/* =========================================================================
-   Layout rhythm
-   ========================================================================= */
-[data-testid="stMain"] [data-testid="stHorizontalBlock"] {
-    gap: 1.1rem;
-}
-
-[data-testid="stMain"] [data-testid="stVerticalBlock"] {
-    gap: 1.1rem;
-}
-
-/* =========================================================================
-   KPI cards — each column in a row gets its own accent
-   ========================================================================= */
-[data-testid="stColumn"]:nth-child(5n + 1) { --sm-kpi: #257de0; --sm-kpi-soft: rgba(37, 125, 224, 0.10); }
-[data-testid="stColumn"]:nth-child(5n + 2) { --sm-kpi: #00a884; --sm-kpi-soft: rgba(0, 168, 132, 0.10); }
-[data-testid="stColumn"]:nth-child(5n + 3) { --sm-kpi: #6a4ce2; --sm-kpi-soft: rgba(106, 76, 226, 0.10); }
-[data-testid="stColumn"]:nth-child(5n + 4) { --sm-kpi: #f47230; --sm-kpi-soft: rgba(244, 114, 48, 0.10); }
-[data-testid="stColumn"]:nth-child(5n + 5) { --sm-kpi: #e0a100; --sm-kpi-soft: rgba(224, 161, 0, 0.12); }
-
-[data-testid="stMetric"] {
-    position: relative;
-    height: 100%;
-    padding: 1.15rem 1.25rem 1.05rem;
-    background:
-        radial-gradient(140px 90px at 100% 0%, var(--sm-kpi-soft, var(--sm-accent-soft)), transparent 70%),
-        var(--sm-surface);
-    border: 1px solid var(--sm-border);
-    border-radius: var(--sm-radius-md);
-    box-shadow: var(--sm-shadow);
-    overflow: hidden;
-    transition: transform var(--sm-med) var(--sm-ease),
-                box-shadow var(--sm-med) var(--sm-ease),
-                border-color var(--sm-med);
-}
-
-[data-testid="stMetric"]::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: var(--sm-kpi, var(--sm-accent));
-}
-
-[data-testid="stMetric"]:hover {
-    transform: translateY(-3px);
-    box-shadow: var(--sm-shadow-lg);
-    border-color: var(--sm-border-strong);
-}
-
-[data-testid="stMetricLabel"] p {
-    font-size: 0.72rem !important;
-    font-weight: 700 !important;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--sm-ink-2) !important;
-}
-
-[data-testid="stMetricValue"],
-[data-testid="stMetricValue"] div {
-    margin-top: 0.2rem;
-    font-size: 1.9rem;
-    font-weight: 800;
-    line-height: 1.15;
-    letter-spacing: -0.03em;
-    color: var(--sm-ink);
-    font-variant-numeric: tabular-nums;
-}
-
-/* Delta as a pill; colour follows Streamlit's own up/down signal */
-[data-testid="stMetricDelta"] {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.15rem;
-    width: fit-content;
-    margin-top: 0.5rem;
-    padding: 0.15rem 0.55rem 0.15rem 0.35rem;
-    font-size: 0.76rem;
-    font-weight: 700;
-    border-radius: 999px;
-    background: rgba(10, 172, 35, 0.1);
-}
-
-[data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Down"]) {
-    background: rgba(220, 60, 61, 0.1);
-}
-
-[data-testid="stMetricDelta"] div {
-    font-weight: 700;
-}
-
-[data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) [data-testid="stColumn"] > div,
-[data-testid="stHorizontalBlock"]:has([data-testid="stMetric"]) [data-testid="stVerticalBlock"] {
-    height: 100%;
-}
-
-/* =========================================================================
-   Chart cards
-   ========================================================================= */
-[data-testid="stPlotlyChart"] {
-    padding: 1rem 1rem 0.4rem;
-    background: var(--sm-surface);
-    border: 1px solid var(--sm-border);
-    border-radius: var(--sm-radius);
-    box-shadow: var(--sm-shadow);
-    overflow: hidden;
-    transition: box-shadow var(--sm-med) var(--sm-ease), border-color var(--sm-med);
-}
-
-[data-testid="stPlotlyChart"]:hover {
-    box-shadow: var(--sm-shadow-lg);
-    border-color: var(--sm-border-strong);
-}
-
-.stApp .modebar {
-    opacity: 0 !important;
-    transition: opacity var(--sm-med);
-}
-
-[data-testid="stPlotlyChart"]:hover .modebar {
-    opacity: 0.9 !important;
-}
-
-.stApp .modebar-btn path {
-    fill: var(--sm-ink-3) !important;
-}
-
-.stApp .modebar-btn:hover path {
-    fill: var(--sm-accent) !important;
-}
-
-/* Rounded Plotly hover labels */
-.stApp .hoverlayer .hovertext rect,
-.stApp .hoverlayer .hovertext path {
-    rx: 8px;
-    filter: drop-shadow(0 4px 10px rgba(17, 24, 39, 0.12));
-}
-
-/* =========================================================================
-   Tables
-   ========================================================================= */
-[data-testid="stDataFrame"] {
-    padding: 2px;
-    background: var(--sm-surface);
-    border: 1px solid var(--sm-border);
-    border-radius: var(--sm-radius-md);
-    box-shadow: var(--sm-shadow);
-    overflow: hidden;
-    transition: box-shadow var(--sm-med) var(--sm-ease);
-}
-
-[data-testid="stDataFrame"]:hover {
-    box-shadow: var(--sm-shadow-lg);
-}
-
-[data-testid="stElementToolbar"] {
-    opacity: 0;
-    transition: opacity var(--sm-fast);
-}
-
-[data-testid="stDataFrame"]:hover [data-testid="stElementToolbar"],
-[data-testid="stElementToolbar"]:focus-within {
-    opacity: 1;
-}
-
-[data-testid="stElementToolbar"] button {
-    border-radius: 8px;
-}
-
-/* =========================================================================
-   Expanders
-   ========================================================================= */
-[data-testid="stExpander"] details {
-    background: var(--sm-surface);
-    border: 1px solid var(--sm-border);
-    border-radius: var(--sm-radius-md);
-    box-shadow: var(--sm-shadow-xs);
-    overflow: hidden;
-    transition: box-shadow var(--sm-med) var(--sm-ease), border-color var(--sm-med);
-}
-
-[data-testid="stExpander"] details:hover {
-    border-color: var(--sm-border-strong);
-}
-
-[data-testid="stExpander"] details[open] {
-    box-shadow: var(--sm-shadow);
-}
-
-[data-testid="stExpander"] summary {
-    padding: 0.85rem 1.1rem;
-    transition: background-color var(--sm-fast);
-}
-
-[data-testid="stExpander"] summary p {
-    font-weight: 600;
-    color: var(--sm-ink-2);
-    transition: color var(--sm-fast);
-}
-
-[data-testid="stExpander"] summary:hover {
-    background: var(--sm-surface-2);
-}
-
-[data-testid="stExpander"] summary:hover p {
-    color: var(--sm-accent-2);
-}
-
-[data-testid="stExpander"] details[open] summary {
-    border-bottom: 1px solid var(--sm-border);
-}
-
-[data-testid="stExpanderDetails"] {
-    padding: 0.9rem 1.1rem 1.1rem;
-}
-
-/* =========================================================================
-   Inputs
-   ========================================================================= */
-[data-testid="stMain"] [data-testid="stWidgetLabel"] p {
-    font-size: 0.78rem;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: var(--sm-ink-2);
-}
-
-[data-testid="stMain"] [data-baseweb="select"] > div,
-[data-testid="stMain"] [data-testid="stNumberInputContainer"],
-[data-testid="stMain"] [data-baseweb="input"] {
-    background: var(--sm-surface) !important;
-    border-radius: var(--sm-radius-sm) !important;
-    box-shadow: var(--sm-shadow-xs);
-    transition: border-color var(--sm-fast), box-shadow var(--sm-fast);
-}
-
-[data-testid="stMain"] [data-baseweb="select"] > div:hover,
-[data-testid="stMain"] [data-testid="stNumberInputContainer"]:hover {
-    border-color: var(--sm-border-strong) !important;
-}
-
-[data-testid="stMain"] [data-baseweb="select"] > div:focus-within,
-[data-testid="stMain"] [data-testid="stNumberInputContainer"]:focus-within {
-    border-color: var(--sm-accent) !important;
-    box-shadow: 0 0 0 4px var(--sm-accent-ring);
-}
-
-/* Number input steppers */
-[data-testid="stNumberInputContainer"] button {
-    background: var(--sm-surface-2) !important;
-    transition: background-color var(--sm-fast), color var(--sm-fast);
-}
-
-[data-testid="stNumberInputContainer"] button:hover {
-    background: var(--sm-accent) !important;
-    color: #ffffff !important;
-}
-
-/* Multiselect chips */
-[data-baseweb="tag"] {
-    background: var(--sm-accent-soft) !important;
-    border: 1px solid rgba(37, 125, 224, 0.22) !important;
-    border-radius: 999px !important;
-    padding-left: 0.2rem;
-}
-
-[data-baseweb="tag"] span {
-    color: var(--sm-accent-2) !important;
-    font-weight: 600;
-}
-
-[data-baseweb="tag"] svg {
-    fill: var(--sm-accent-2) !important;
-}
-
-/* Dropdown menus */
-[data-baseweb="popover"] [role="listbox"] {
-    padding: 0.3rem !important;
-    border: 1px solid var(--sm-border) !important;
-    border-radius: var(--sm-radius-md) !important;
-    box-shadow: var(--sm-shadow-lg) !important;
-}
-
-[data-baseweb="popover"] [role="option"] {
-    border-radius: 8px;
-}
-
-/* =========================================================================
-   Alerts (model-health warnings, empty states)
-   ========================================================================= */
-[data-testid="stAlert"] > div {
-    border-radius: var(--sm-radius-md);
-    border: 1px solid transparent;
-    box-shadow: var(--sm-shadow-xs);
-}
-
-[data-testid="stAlertContentWarning"],
-[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) > div {
-    border-color: rgba(242, 166, 0, 0.35);
-}
-
-[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) > div {
-    border-color: rgba(37, 125, 224, 0.25);
-}
-
-[data-testid="stAlert"] p {
-    line-height: 1.5;
-}
-
-/* =========================================================================
-   Dividers
-   ========================================================================= */
-.stApp hr {
-    border: none !important;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--sm-border) 15%, var(--sm-border) 85%, transparent);
-}
-
-/* =========================================================================
-   Sidebar — dark navigation rail
-   ========================================================================= */
-[data-testid="stSidebar"] {
-    background:
-        radial-gradient(420px 260px at 0% 0%, rgba(59, 149, 245, 0.18), transparent 70%),
-        linear-gradient(180deg, #0f1d31 0%, var(--sm-nav-bg) 100%) !important;
-    border-right: 1px solid var(--sm-nav-line);
-}
-
-[data-testid="stSidebarContent"] {
-    padding-top: 0.5rem;
-}
-
-[data-testid="stSidebarHeader"] button,
-[data-testid="stSidebarCollapseButton"] button {
-    color: var(--sm-nav-ink) !important;
-}
-
-/* Brand */
-.sm-brand {
-    display: flex;
-    align-items: center;
-    gap: 0.8rem;
-    padding: 0.2rem 0.3rem 1.4rem;
-}
-
-.sm-logo {
+    --sm-line: #d5dce2;
+    --sm-ink: #17242e;
+    --sm-ink-2: #4d5d69;
+    --sm-accent: #00607f;
+    --sm-critical: #a11d13;
+    --sm-warning: #8f4f0b;
+    --sm-good: #276943;
+}
+
+/* Page frame. The page is grey and Streamlit's own background white, so tables stay white. */
+.stApp { background: #f3f5f7; }
+.stMainBlockContainer { max-width: 1400px; padding: 2.25rem 2.5rem 4rem; }
+header[data-testid="stHeader"] { background: transparent; }
+[data-testid="stAppDeployButton"] { display: none; }
+[data-testid="stHeaderActionElements"] { display: none; }
+
+/* Headings */
+.sm-head { margin-bottom: 1rem; }
+.sm-head h1 { padding: 0; font-size: 2rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.015em; color: var(--sm-ink); }
+.sm-head p { margin: 0.3rem 0 0; font-size: 1.05rem; color: var(--sm-ink-2); }
+.sm-section { margin: 1.25rem 0 0.75rem; }
+.sm-section h2 { padding: 0; font-size: 1.3rem; font-weight: 650; line-height: 1.3; color: var(--sm-ink); }
+.sm-panel h3 { padding: 0; font-size: 1.05rem; font-weight: 650; line-height: 1.35; color: var(--sm-ink); }
+.sm-panel { margin-bottom: 0.4rem; }
+.sm-section p, .sm-panel p { max-width: 80ch; margin: 0.15rem 0 0; font-size: 0.95rem; color: var(--sm-ink-2); }
+[data-testid="stLayoutWrapper"] .sm-section:first-child { margin-top: 0; }
+
+/* Key figures: one ruled strip, not separate cards. Labels wrap, never truncate. */
+.sm-kpis {
     display: grid;
-    place-items: center;
-    flex: none;
-    width: 42px;
-    height: 42px;
-    font-size: 0.92rem;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    color: #ffffff;
-    background: var(--sm-grad);
-    border-radius: 12px;
-    box-shadow: 0 8px 18px -6px rgba(59, 149, 245, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 1px;
+    margin: 0 0 1rem;
+    overflow: hidden;
+    background: var(--sm-line);
+    border: 1px solid var(--sm-line);
+    border-radius: 6px;
 }
+.sm-kpi { padding: 1rem 1.15rem; background: var(--sm-surface); }
+.sm-kpi dt { font-size: 0.95rem; font-weight: 400; color: var(--sm-ink-2); }
+.sm-kpi dd { margin: 0; }
+.sm-kpi .sm-value { margin: 0.15rem 0; font-size: 1.75rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; color: var(--sm-ink); }
+.sm-kpi .sm-note { font-size: 0.9rem; line-height: 1.35; color: var(--sm-ink-2); }
+.sm-kpi .is-critical { font-weight: 600; color: var(--sm-critical); }
+.sm-kpi .is-warning { font-weight: 600; color: var(--sm-warning); }
+.sm-kpi .is-good { font-weight: 600; color: var(--sm-good); }
 
-.sm-brand-name {
-    font-size: 1.08rem;
-    font-weight: 800;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-    color: var(--sm-nav-ink-strong);
+/* Panels (st.container(border=True)) and tables */
+[data-testid="stMain"] [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .sm-panel),
+[data-testid="stMain"] [data-testid="stColumn"] [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .sm-section) {
+    background: var(--sm-surface);
 }
+[data-testid="stCaptionContainer"] { opacity: 1; }
+[data-testid="stCaptionContainer"] p { font-size: 0.9rem; color: var(--sm-ink-2); opacity: 1; }
 
-.sm-brand-tag {
-    margin-top: 0.1rem;
-    font-size: 0.74rem;
-    color: var(--sm-nav-ink);
-}
+/* Sidebar */
+.sm-brand { padding-bottom: 1rem; font-size: 1.25rem; font-weight: 650; line-height: 1.3; color: #ffffff; }
+.sm-brand span { display: block; font-size: 0.9rem; font-weight: 400; color: #aebcc6; }
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] { padding: 0.5rem 0.75rem; border-radius: 6px; }
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] p { font-size: 1rem; color: #dde5ea; }
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]:hover { background: #21343f; }
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"][aria-current="page"] { background: #2d4553; }
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"][aria-current="page"] p { font-weight: 650; color: #ffffff; }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p { color: #aebcc6; }
 
-.sm-nav-label {
-    padding: 0 0.85rem 0.5rem;
-    font-size: 0.66rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #61748f;
-}
+[data-testid="stSidebar"] [data-testid="stExpander"] details { border-color: #2d424f; }
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { color: #dde5ea; }
 
-/* Radio group as a nav menu */
-[data-testid="stSidebar"] [role="radiogroup"] {
-    gap: 0.25rem;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label {
-    position: relative;
-    width: 100%;
-    margin: 0;
-    padding: 0.62rem 0.85rem;
-    border-radius: 10px;
-    cursor: pointer;
-    transition: background-color var(--sm-fast) ease, transform var(--sm-fast) ease;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label > div:first-child {
-    display: none; /* the radio dot — the row itself is the control */
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label p,
-[data-testid="stSidebar"] [role="radiogroup"] label [data-testid="stIconMaterial"] {
-    font-size: 0.92rem;
-    font-weight: 500;
-    color: var(--sm-nav-ink) !important;
-    transition: color var(--sm-fast) ease;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label [data-testid="stIconMaterial"] {
-    font-size: 1.2rem;
-    vertical-align: -0.25em;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:hover {
-    background: var(--sm-nav-hover);
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:hover p,
-[data-testid="stSidebar"] [role="radiogroup"] label:hover [data-testid="stIconMaterial"] {
-    color: var(--sm-nav-ink-strong) !important;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:active {
-    transform: scale(0.985);
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
-    background: var(--sm-nav-active);
-    box-shadow: inset 0 0 0 1px rgba(59, 149, 245, 0.28);
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked)::before {
-    content: "";
-    position: absolute;
-    left: -0.6rem;
-    top: 20%;
-    bottom: 20%;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: #3b95f5;
-    box-shadow: 0 0 12px rgba(59, 149, 245, 0.8);
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p,
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) [data-testid="stIconMaterial"] {
-    color: var(--sm-nav-ink-strong) !important;
-    font-weight: 650;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) [data-testid="stIconMaterial"] {
-    color: #6cb2ff !important;
-}
-
-[data-testid="stSidebar"] [role="radiogroup"] label:has(input:focus-visible) {
-    outline: 2px solid #3b95f5;
-    outline-offset: 2px;
-}
-
-[data-testid="stSidebar"] hr {
-    margin: 1.4rem 0 0.9rem;
-    background: var(--sm-nav-line) !important;
-}
-
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
-    color: #7d8ea8;
-    font-size: 0.78rem;
-}
-
-/* =========================================================================
-   Focus (keyboard) — visible everywhere
-   ========================================================================= */
-.stApp :focus-visible {
-    outline: 2px solid var(--sm-accent);
-    outline-offset: 2px;
-}
-
-/* =========================================================================
-   Scrollbars
-   ========================================================================= */
-.stApp * {
-    scrollbar-width: thin;
-    scrollbar-color: #c6cedb transparent;
-}
-
-[data-testid="stSidebar"] * {
-    scrollbar-color: #2b3f5c transparent;
-}
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-    background: #c6cedb;
-    border: 3px solid transparent;
-    border-radius: 999px;
-    background-clip: padding-box;
-}
-::-webkit-scrollbar-thumb:hover { background-color: #a7b2c2; }
-
-/* =========================================================================
-   Responsive
-   ========================================================================= */
-@media (max-width: 1100px) {
-    .block-container { padding-left: 1.5rem; padding-right: 1.5rem; }
-    [data-testid="stMetricValue"], [data-testid="stMetricValue"] div { font-size: 1.6rem; }
-}
+/* Keyboard focus is always visible */
+.stApp a:focus-visible, .stApp button:focus-visible { outline: 3px solid #4aa3c4; outline-offset: 2px; }
 
 @media (max-width: 640px) {
-    .block-container { padding: 1rem 0.9rem 3rem; }
-    .sm-hero { padding: 1.2rem 1.2rem 1.1rem; }
-    .sm-hero::before { display: none; }
-    [data-testid="stMetricValue"], [data-testid="stMetricValue"] div { font-size: 1.45rem; }
+    .stMainBlockContainer { padding: 3.25rem 1rem 3rem; }
+    .sm-head h1 { font-size: 1.6rem; }
+    .sm-kpis { grid-template-columns: 1fr 1fr; }
+    .sm-kpi { padding: 0.8rem 0.85rem; }
+    .sm-kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .sm-kpi .sm-value { font-size: 1.35rem; }
 }
 
-/* =========================================================================
-   Print — clean, ink-friendly report
-   ========================================================================= */
 @media print {
-    [data-testid="stSidebar"],
-    header[data-testid="stHeader"],
-    [data-testid="stElementToolbar"],
-    .modebar { display: none !important; }
-
-    .stApp { background: #ffffff !important; }
-    .block-container { max-width: none; padding: 0; }
-
-    [data-testid="stMetric"],
-    [data-testid="stPlotlyChart"],
-    [data-testid="stDataFrame"],
-    [data-testid="stExpander"] details,
-    .sm-hero {
-        box-shadow: none !important;
-        break-inside: avoid;
-    }
-}
-
-/* =========================================================================
-   Reduced motion
-   ========================================================================= */
-@media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-        animation: none !important;
-        transition: none !important;
-    }
+    [data-testid="stSidebar"], header[data-testid="stHeader"], [data-testid="stDownloadButton"] { display: none !important; }
+    .stMainBlockContainer { max-width: none; padding: 0; }
 }
